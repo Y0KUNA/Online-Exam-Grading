@@ -526,7 +526,7 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
       .finally(() => { if (!aborter.signal.aborted) setCandidatesLoading(false); });
     return () => aborter.abort();
   }, [exam.examId, revision]);
-  const statusText = { UPLOADING: "Đang tải lên", UPLOADED: "Đã tải lên · chờ kiểm tra", VALIDATING: "Đang kiểm tra PDF", ANONYMIZING: "Đang ẩn danh", READY_FOR_GRADING: "Sẵn sàng chấm", REVIEW_REQUIRED: "Cần xử lý", FAILED: "Xử lý thất bại", COMPLETED: "Đã chấm" };
+  const statusText = { UPLOADING: "Đang tải lên", UPLOADED: "Đã tải lên · chờ kiểm tra", VALIDATING: "Đang kiểm tra PDF", ANONYMIZING: "Đang ẩn danh", READY_FOR_GRADING: "Sẵn sàng chấm", GRADING: "Đang chấm", REVIEW_REQUIRED: "Cần xử lý", FAILED: "Xử lý thất bại", COMPLETED: "Đã chấm", FINALIZED: "Đã chốt" };
   const rows = candidates.map((candidate) => {
     const binding = bindings.find((item) => item.candidateId === candidate.candidateId);
     const submission = binding ? submissions.find((item) => item.submissionId === binding.submissionId) : null;
@@ -608,6 +608,7 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
                         await examApi.uploadSubmission(exam, candidate, file, { templateId: exam.templateId });
                         setUploadedCandidates((current) => ({ ...current, [row[2]]: true }));
                         setCandidateError("");
+                        refresh();
                       } catch (cause) {
                         setCandidateError(cause.message || "Không thể tải lên bài thi.");
                       } finally {
@@ -662,8 +663,8 @@ function Finalize({ back }) {
     </>
   );
 }
-function GraderHome({ exam, submissions, open, user }) {
-  const assignedCount = paperRows(submissions).length;
+function GraderHome({ exams, open, user }) {
+  const assignedCount = exams.reduce((total, exam) => total + Number(exam.submitted ?? 0), 0);
   return (
     <>
       <Header crumb="GIÁM KHẢO · BÀI ĐƯỢC PHÂN CÔNG" title="Kỳ thi cần chấm">
@@ -678,26 +679,29 @@ function GraderHome({ exam, submissions, open, user }) {
           <div>
             <h2>Chào giám khảo {user?.fullName ?? ""}</h2>
             <p>
-              Bạn có <b>{assignedCount} bài làm</b> được phân công trong kỳ thi này.
+              Bạn có <b>{assignedCount} bài làm</b> được phân công trong {exams.length} kỳ thi.
             </p>
           </div>
           <small>
-            Thời gian thi
+            Kỳ thi được phân công
             <br />
-            <b>{exam.time}</b>
+            <b>{exams.length}</b>
           </small>
         </div>
-        <button className="assigned" onClick={open}>
-          <div>
-            <p className="exam-id">{exam.id}</p>
-            <h2>{exam.name}</h2>
-            <p>{exam.subject} · Kỳ thi lúc {exam.time}</p>
-          </div>
-          <div>
-            <b>{assignedCount.toString().padStart(2, '0')}</b>
-            <span>bài được giao</span>　→
-          </div>
-        </button>
+        {exams.map((exam) => {
+          const count = Number(exam.submitted ?? 0);
+          return <button className="assigned" key={exam.examId} onClick={() => open(exam.examId)}>
+            <div>
+              <p className="exam-id">{exam.id}</p>
+              <h2>{exam.name}</h2>
+              <p>{exam.subject} · Kỳ thi lúc {exam.time}</p>
+            </div>
+            <div>
+              <b>{count.toString().padStart(2, '0')}</b>
+              <span>bài được giao</span>　→
+            </div>
+          </button>;
+        })}
       </main>
     </>
   );
@@ -959,7 +963,7 @@ export default function AppView() {
       />
     ) : role === "grader" ? (
       <GraderPage page={page}
-        home={<GraderHome exam={selectedExam} submissions={submissions} user={user} open={() => setPage("papers")} />}
+        home={<GraderHome exams={exams} user={user} open={(examId) => openExam(examId, "papers")} />}
         papers={<PaperList
           exam={selectedExam}
           submissions={submissions}

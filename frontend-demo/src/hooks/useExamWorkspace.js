@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { authApi, examApi, gradingApi, paperTemplateApi, reviewApi } from "../api/index.js";
+import { readEventStream } from "../api/client.js";
 import { mapExams } from "../utils/examFormat";
 
 const TOKEN_KEY = "exam-grading.access-token";
@@ -15,6 +16,20 @@ const getTokenRole = (token) => JSON.parse(
 ).role;
 
 const toItems = (payload) => Array.isArray(payload) ? payload : payload?.items ?? payload?.content ?? [];
+
+const listAllSubmissions = async (examId, options = {}) => {
+  const items = [];
+  let cursor;
+  do {
+    const payload = await gradingApi.listSubmissions(examId, {
+      ...options,
+      ...(cursor ? { cursor } : {}),
+    });
+    items.push(...toItems(payload));
+    cursor = Array.isArray(payload) ? null : payload?.nextCursor;
+  } while (cursor);
+  return items;
+};
 
 // The grading endpoint returns only anonymized assignment data. Keep the shape used
 // by the existing paper list, without falling back to the office-only submission API.
@@ -44,6 +59,7 @@ export default function useExamWorkspace() {
   const [revision, setRevision] = useState(0);
   const [user, setUser] = useState(null);
   const [templates, setTemplates] = useState([]);
+  const submissionEventId = useRef(new Map());
 
   const exams = useMemo(() => mapExams(examItems), [examItems]);
   const selectedExam = exams.find((item) => item.examId === selectedExamId) ?? exams[0];
@@ -88,7 +104,7 @@ export default function useExamWorkspace() {
         return;
       }
       const enriched = await Promise.all(examList.map(async (exam) => {
-        const calls = [gradingApi.listSubmissions(exam.examId), reviewApi.listReviews(exam.examId)];
+        const calls = [listAllSubmissions(exam.examId, { signal: aborter.signal }), reviewApi.listReviews(exam.examId)];
         if (role === "office") calls.unshift(examApi.listCandidates(exam.examId));
         const results = await Promise.all(calls);
         const candidates = role === "office" ? toItems(results[0]) : null;
@@ -142,7 +158,7 @@ export default function useExamWorkspace() {
       return () => aborter.abort();
     }
     Promise.all([
-      gradingApi.listSubmissions(selectedExamId, { signal: aborter.signal }),
+      listAllSubmissions(selectedExamId, { signal: aborter.signal }),
       reviewApi.listReviews(selectedExamId, { signal: aborter.signal }),
     ])
       .then(([nextSubmissions, nextReviews]) => {
@@ -154,6 +170,47 @@ export default function useExamWorkspace() {
       });
     return () => aborter.abort();
   }, [selectedExamId, revision, role, user?.userId]);
+
+  // Keep office projections current while validation/anonymization run in workers.
+  // The REST reload is intentional: it prevents an old replayed SSE event from
+  // overwriting the current submission projection in local state.
+  useEffect(() => {
+    if (!authToken || role !== "office" || !selectedExamId) return undefined;
+    const aborter = new AbortController();
+    let reconnectTimer;
+    let refreshTimer;
+    let lastEventId = submissionEventId.current.get(selectedExamId);
+
+    const scheduleRefresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => setRevision((value) => value + 1), 250);
+    };
+    const connect = async () => {
+      try {
+        await readEventStream(`/api/v1/exams/${selectedExamId}/submissions/events`, {
+          token: authToken,
+          lastEventId,
+          signal: aborter.signal,
+          onEvent: (event) => {
+            if (event.id) {
+              lastEventId = event.id;
+              submissionEventId.current.set(selectedExamId, event.id);
+            }
+            scheduleRefresh();
+          },
+        });
+        if (!aborter.signal.aborted) reconnectTimer = setTimeout(connect, 1000);
+      } catch {
+        if (!aborter.signal.aborted) reconnectTimer = setTimeout(connect, 3000);
+      }
+    };
+    connect();
+    return () => {
+      aborter.abort();
+      clearTimeout(reconnectTimer);
+      clearTimeout(refreshTimer);
+    };
+  }, [authToken, role, selectedExamId]);
 
   const login = async (credentials) => {
     const response = await authApi.login(credentials);
@@ -209,7 +266,7 @@ export default function useExamWorkspace() {
     submissions, reviews, templates, apiError, loading, revision, user,
     login, logout, createExam, exportResults, createTemplate, deleteTemplate,
     registerGrader: authApi.registerGrader,
-    openExam: (examId) => { setSelectedExamId(examId); setPage("exam"); },
+    openExam: (examId, destination = "exam") => { setSelectedExamId(examId); setPage(destination); },
     setPage, setCreating, setConfiguring,
     refreshExam: () => setRevision((value) => value + 1),
   };

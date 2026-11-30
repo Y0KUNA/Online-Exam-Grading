@@ -28,7 +28,7 @@ public class ReviewController {
     }
     @GetMapping("/reviews/{reviewId}") public Map<String,Object> detail(@PathVariable UUID reviewId) {
         Map<String,Object> review=jdbc.queryForMap("select review_id as \"reviewId\",submission_id as \"submissionId\",exam_id as \"examId\",reason_type as \"reasonType\",reason,status,technical_code as \"technicalCode\",opened_at as \"openedAt\" from review where review_id=?",reviewId);
-        List<Map<String,Object>> notes=jdbc.queryForList("select grader_id as \"graderId\",note,created_at as \"createdAt\" from review_note where review_id=? order by created_at",reviewId);
+        List<Map<String,Object>> notes=jdbc.queryForList("select author_id as \"authorId\",author_label as \"authorLabel\",text,created_at as \"createdAt\" from review_note where review_id=? order by created_at",reviewId);
         review.put("notes",notes); return review;
     }
     /**

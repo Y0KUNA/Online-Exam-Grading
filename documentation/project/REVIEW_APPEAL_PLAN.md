@@ -66,18 +66,18 @@
 **Mức độ ưu tiên:** Cao
 **Dependencies:** Không có
 **Ước tính:** 2-3 giờ
-**Trạng thái:** ⬜ CHƯA THỰC HIỆN
+**Trạng thái:** ✅ ĐÃ THỰC HIỆN (V5__review_remark_schema.sql; Flyway V5 applied OK trên `result_review_it` @5435, 10:17 2026-11-24)
 
 #### Task con:
-1. result-review migration mới:
-   - `review` thêm `previous_status varchar(30)`, `regrade_attempt_id uuid`, `opened_by uuid` (đã có `created_by` — quyết định dùng một trong hai, khuyến nghị giữ `created_by` và map `opened_by`→`created_by`, hoặc thêm `opened_by` riêng nếu spec phân biệt; **cần xác nhận** — xem §1.2 style).
-   - `review_note` thêm `author_id uuid`, `author_label varchar(10)`; đổi `note`→`text`? Spec §5: `text text NOT NULL` — hiện cột tên `note`; giữ `note` hoặc rename, miễn API map đúng.
-   - `council_decision` thêm `decided_by uuid`, `decision_source varchar(10)` (`COUNCIL|REMARK`, chỉ SET_FINAL_SCORE).
-   - `final_result` thêm `superseded_at timestamptz`; unique `(submission_id,version)` đã có một phần — kiểm `UNIQUE(submission_id,version)`.
-   - Index/partial unique `uq_review_one_unclosed` đã có (`one_open_review_per_submission`) — đổi tên không bắt buộc.
-2. submission-service: kiểm `submission` đã có `binding_released`, `current_file_version`, `finalized_at`, `retention_deadline` — đã có; **không cần migration mới** trừ khi thiếu cột audit cho remark (đánh giá khi implement).
-3. exam-grading: migration nằm ở R00 task 1.
-4. Test Flyway migrate trên DB thật (`result_review_it` @5435).
+1. ✅ result-review migration mới — `V5__review_remark_schema.sql`:
+   - ✅ `review` thêm `previous_status varchar(30)`, `regrade_attempt_id uuid`; **không** thêm `opened_by` — dùng `created_by` cho mọi actor (Q-R2); `technical_code` chỉnh về `varchar(40)`.
+   - ✅ `review_note` rename `grader_id`→`author_id`, `note`→`text`, thêm `author_label varchar(10)` (theo spec §5).
+   - ✅ `council_decision` thêm `decided_by uuid`, `decision_source varchar(10)` (`COUNCIL|REMARK`, CHECK), `final_score` → `numeric(7,2)` + CHECK bắt buộc score khi `SET_FINAL_SCORE`.
+   - ✅ `final_result` thêm `superseded_at timestamptz` + partial unique `uq_final_result_submission_version(submission_id,version) WHERE submission_id IS NOT NULL`.
+   - ✅ Index/partial unique `uq_review_one_unclosed` đã có (`one_open_review_per_submission`) — giữ nguyên.
+2. ✅ submission-service: đã kiểm — `binding_released` (V11), `current_file_version` (V2), `finalized_at`/`retention_deadline` (V15) đều có; **không cần migration mới**.
+3. ⬜ exam-grading: migration nằm ở R00 task 1 (chưa làm — theo dõi ở R00).
+4. ✅ Test Flyway migrate trên DB thật — V5 applied thành công trên `result_review_it` @5435 (flyway_schema_history: V1–V5 success); `RetentionSchedulerIT` 5/5 pass.
 
 **Acceptance Criteria:** Schema khớp §5 spec 10; không phá data hiện có.
 

@@ -46,6 +46,7 @@ import vn.edu.examgrading.submission.client.IdentityClient;
 import vn.edu.examgrading.submission.client.ResultClient;
 import vn.edu.examgrading.submission.messaging.AnonymizeJobMessage;
 import vn.edu.examgrading.submission.messaging.ValidationWorker;
+import vn.edu.examgrading.submission.messaging.SubmissionOutbox;
 
 /**
  * JDBC-backed implementation of {@link SubmissionServiceMarker} (TICKET 04).
@@ -75,6 +76,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
     private final ResultClient resultClient;
     private final GradingClient gradingClient;
     private final RabbitTemplate rabbitTemplate;
+    private final SubmissionOutbox outbox;
     private final JdbcTemplate jdbcTemplate;
 
     public SubmissionUploadServiceImpl(
@@ -91,6 +93,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             ResultClient resultClient,
             GradingClient gradingClient,
             RabbitTemplate rabbitTemplate,
+            SubmissionOutbox outbox,
             JdbcTemplate jdbcTemplate,
             @Value("${app.upload.ttl-minutes:10}") long uploadTtlMinutes) {
         this.submissionRepo = submissionRepo;
@@ -106,6 +109,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         this.resultClient = resultClient;
         this.gradingClient = gradingClient;
         this.rabbitTemplate = rabbitTemplate;
+        this.outbox = outbox;
         this.jdbcTemplate = jdbcTemplate;
         this.uploadTtl = Duration.ofMinutes(uploadTtlMinutes);
     }
@@ -723,9 +727,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
                 ValidationWorker.ValidateJobMessage.SCHEMA_VERSION, jobId, submissionId,
                 submission.examId(), submission.templateId(), submission.currentFileVersion(),
                 false, 0, UUID.randomUUID());
-        log.debug("RabbitMQ send: exchange=submission.processing, routingKey=validate, jobId={}, submissionId={}",
-            jobId, submissionId);
-        rabbitTemplate.convertAndSend("submission.processing", "validate", validateMessage);
+        outbox.enqueueValidate(validateMessage);
 
         // 11. Append event
         eventRepo.append(submissionId, SubmissionStatus.UPLOADED, 0);
@@ -953,5 +955,64 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             return;
         }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACE_NOT_ALLOWED");
+    }
+    /**
+     * Office-controlled recovery for a run which has exhausted automatic retries
+     * or needs an authorised template-size override. The original object is
+     * retained; a missing object is deliberately not retried because the office
+     * must upload a replacement instead.
+     */
+    @Override
+    @Transactional
+    public Map<String, Object> retryValidation(UUID submissionId, boolean forceTemplateSize, boolean recoverStalled) {
+        Submission submission = submissionRepo.findById(submissionId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.INVALID_STATE));
+        if (submission.status() == SubmissionStatus.VALIDATING) {
+            var queued = processingJobRepo.findJobBySubmissionAndStep(submissionId, "VALIDATE")
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE));
+            if (!"QUEUED".equals(queued.status())) {
+                if (!recoverStalled || "SUCCEEDED".equals(queued.status()) || "COMPLETED".equals(queued.status())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
+                }
+                processingJobRepo.updateJobStatus(queued.jobId(), "QUEUED", queued.attempt());
+            }
+            ValidationWorker.ValidateJobMessage recovery = new ValidationWorker.ValidateJobMessage(
+                ValidationWorker.ValidateJobMessage.SCHEMA_VERSION, queued.jobId(), submissionId,
+                submission.examId(), queued.templateId(), queued.fileVersion(), queued.force(), 0, UUID.randomUUID());
+            outbox.enqueueValidate(recovery);
+            return Map.of("submissionId", submissionId, "status", SubmissionStatus.VALIDATING.name(),
+                "jobId", queued.jobId(), "recovered", true);
+        }
+        if (submission.status() != SubmissionStatus.FAILED && submission.status() != SubmissionStatus.REVIEW_REQUIRED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
+        }
+        if (forceTemplateSize && (submission.status() != SubmissionStatus.REVIEW_REQUIRED
+                || !"TEMPLATE_SIZE_MISMATCH".equals(submission.failureCode()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
+        }
+        if (submission.objectKey() == null || gateway.head(submission.objectKey()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.UPLOAD_NOT_FOUND);
+        }
+
+        int moved = submissionRepo.transition(submissionId, submission.status(), SubmissionStatus.VALIDATING, 50);
+        if (moved == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
+        submissionRepo.clearFailureCode(submissionId);
+        eventRepo.append(submissionId, SubmissionStatus.VALIDATING, 50);
+
+        UUID jobId = UUID.randomUUID();
+        processingJobRepo.insertQueued(jobId, submissionId, "VALIDATE",
+            submission.currentFileVersion(), submission.templateId());
+        ValidationWorker.ValidateJobMessage message = new ValidationWorker.ValidateJobMessage(
+            ValidationWorker.ValidateJobMessage.SCHEMA_VERSION, jobId, submissionId,
+            submission.examId(), submission.templateId(), submission.currentFileVersion(),
+            forceTemplateSize, 0, UUID.randomUUID());
+        outbox.enqueueValidate(message);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("submissionId", submissionId);
+        result.put("status", SubmissionStatus.VALIDATING.name());
+        result.put("jobId", jobId);
+        result.put("forceTemplateSize", forceTemplateSize);
+        return result;
     }
 }

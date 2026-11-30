@@ -51,7 +51,6 @@ public class InternalSubmissionController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,"NOT_FOUND");
         }
     }
-
     @PostMapping("/{submissionId}/status")
     public Map<String,Object> change(@PathVariable UUID submissionId, @RequestBody Map<String,Object> body,
         @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,

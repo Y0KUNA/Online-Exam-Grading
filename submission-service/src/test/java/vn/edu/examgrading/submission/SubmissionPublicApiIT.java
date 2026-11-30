@@ -28,6 +28,7 @@ import vn.edu.examgrading.submission.dto.InitSubmissionResponse;
 import vn.edu.examgrading.submission.dto.SubmissionIdentity;
 import vn.edu.examgrading.submission.dto.SubmissionPageResponse;
 import vn.edu.examgrading.submission.dto.UpdatePseudonymRequest;
+import vn.edu.examgrading.submission.messaging.SubmissionOutbox;
 import vn.edu.examgrading.submission.repository.JdbcExamFileRepository;
 import vn.edu.examgrading.submission.repository.JdbcPaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.JdbcProcessingJobRepository;
@@ -135,6 +136,7 @@ class SubmissionPublicApiIT {
             new vn.edu.examgrading.submission.repository.JdbcFileReplacementRepository(jdbc),
             storage, props, Clock.systemUTC(),
             identityClient, resultClient, gradingClient, rabbitTemplate, jdbc, 10);
+            identityClient, rabbitTemplate, new SubmissionOutbox(jdbc), jdbc, 10);
         controller = new SubmissionController(service);
     }
 

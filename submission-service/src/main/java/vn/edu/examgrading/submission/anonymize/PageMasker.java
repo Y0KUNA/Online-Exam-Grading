@@ -1,14 +1,10 @@
 package vn.edu.examgrading.submission.anonymize;
 
-import java.awt.Color;
-import java.awt.Font;
-import java.awt.FontMetrics;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -27,18 +23,19 @@ import org.springframework.beans.factory.annotation.Value;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.MaskRegions;
+import vn.edu.examgrading.submission.repository.PaperTemplateRepository.CropRegion;
+import vn.edu.examgrading.submission.repository.PaperTemplateRepository.CutRegion;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.Region;
 
 /**
- * Builds the ANONYMIZED PDF per spec §7: page 1 is rasterized to an RGB bitmap,
- * the mask region is filled pure white #FFFFFF, the số phách is drawn in black
- * inside the print region, and the page is re-embedded losslessly (Flate).
- * Remaining pages are copied without annotations; all metadata is dropped.
+ * Builds the ANONYMIZED PDF per spec §7. Every scanned side is rasterized to an
+ * RGB bitmap. Selected edge strips are removed from each output page.
+ * Pages are cropped only from the explicit layout stored on the paper template.
+ * This avoids guessing a centre line: real templates can have covers, margins,
+ * unequal page widths, and different layouts on the two sides of a sheet.
  */
 @Component
 public class PageMasker {
-
-    private static final int MARGIN_PX = 2;
 
     private final int renderDpi;
     private final int minRenderDpi;
@@ -107,9 +104,6 @@ public class PageMasker {
 
     byte[] doAnonymize(byte[] pdfBytes, MaskRegions regions, String pseudonym)
             throws MaskException, LimitExceededException {
-        if (pseudonym == null || pseudonym.isBlank()) {
-            throw new MaskException("PSEUDONYM_MISSING", "pseudonym is required");
-        }
         try (PDDocument src = PDDocument.load(new ByteArrayInputStream(pdfBytes));
              PDDocument out = new PDDocument();
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
@@ -120,32 +114,17 @@ public class PageMasker {
                 throw new LimitExceededException("PDF has no pages");
             }
 
-            PDPage firstPage = src.getPage(0);
-            PDRectangle media = firstPage.getMediaBox();
-            checkPageLimits(media);
+            PDFRenderer renderer = new PDFRenderer(src);
+            java.util.ArrayList<RenderedSide> renderedSides = new java.util.ArrayList<>();
+            for (int i = 0; i < src.getNumberOfPages(); i++) {
+                PDRectangle media = src.getPage(i).getMediaBox();
+                checkPageLimits(media);
+                int dpi = resolveDpi(media.getWidth(), media.getHeight());
+                BufferedImage image = renderer.renderImageWithDPI(i, dpi, ImageType.RGB);
 
-            int dpi = resolveDpi(media.getWidth(), media.getHeight());
-            BufferedImage image = new PDFRenderer(src).renderImageWithDPI(0, dpi, ImageType.RGB);
-
-            paintMaskedPage(image, regions, pseudonym, dpi);
-
-            PDImageXObject xImage = LosslessFactory.createFromImage(out, image);
-            // PDFRenderer applies the page CropBox/rotation.  Using MediaBox
-            // again here can stretch the rasterized page (notably rotated scan
-            // templates).  Build a normalized page from the rendered bitmap so
-            // its physical aspect ratio exactly matches what was masked.
-            float outputWidth = (float) (image.getWidth() * 72.0 / dpi);
-            float outputHeight = (float) (image.getHeight() * 72.0 / dpi);
-            PDPage masked = new PDPage(new PDRectangle(outputWidth, outputHeight));
-            out.addPage(masked);
-            try (PDPageContentStream cs = new PDPageContentStream(out, masked)) {
-                cs.drawImage(xImage, 0, 0, outputWidth, outputHeight);
+                renderedSides.add(new RenderedSide(image, dpi));
             }
-
-            for (int i = 1; i < src.getNumberOfPages(); i++) {
-                PDPage copied = out.importPage(src.getPage(i));
-                copied.setAnnotations(new ArrayList<>());
-            }
+            addLogicalPages(out, renderedSides, regions);
 
             out.save(bos);
             return bos.toByteArray();
@@ -156,56 +135,105 @@ public class PageMasker {
         }
     }
 
-    private void paintMaskedPage(BufferedImage image, MaskRegions regions, String pseudonym, int dpi) {
-        int w = image.getWidth();
-        int h = image.getHeight();
+    private static void addLogicalPages(PDDocument out, List<RenderedSide> sides, MaskRegions regions)
+            throws java.io.IOException, MaskException {
+        List<CropRegion> crops = regions.cropRegions();
+        if (crops == null || crops.isEmpty()) {
+            for (int i = 0; i < sides.size(); i++) {
+                RenderedSide side = sides.get(i);
+                int templatePage = templatePageFor(i, regions);
+                addImagePage(out, crop(side.image(), cropWithoutCuts(new Region(0, 0, 1, 1), templatePage, regions)), side.dpi());
+            }
+            return;
+        }
 
-        int maskX = (int) Math.round(regions.mask().x() * w);
-        int maskY = (int) Math.round(regions.mask().y() * h);
-        int maskW = (int) Math.round(regions.mask().width() * w);
-        int maskH = (int) Math.round(regions.mask().height() * h);
+        int templatePageCount = regions.templatePageCount();
+        List<CropRegion> ordered = crops.stream()
+            .sorted(java.util.Comparator.comparingInt(CropRegion::outputOrder)).toList();
+        for (int sheetStart = 0; sheetStart < sides.size(); sheetStart += templatePageCount) {
+            for (CropRegion crop : ordered) {
+                int sourceIndex = sheetStart + crop.templatePage() - 1;
+                if (sourceIndex >= sides.size()) {
+                    continue;
+                }
+                RenderedSide side = sides.get(sourceIndex);
+                addImagePage(out, crop(side.image(), cropWithoutCuts(crop.region(), crop.templatePage(), regions)), side.dpi());
+            }
+        }
+    }
 
-        Graphics2D g = image.createGraphics();
+    private static int templatePageFor(int physicalPageIndex, MaskRegions regions) {
+        return physicalPageIndex % regions.templatePageCount() + 1;
+    }
+
+    private static BufferedImage crop(BufferedImage source, int x, int y, int width, int height) {
+        BufferedImage cropped = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = cropped.createGraphics();
         try {
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setColor(Color.WHITE);
-            g.fillRect(maskX, maskY, maskW, maskH);
-
-            drawPseudonym(g, regions, pseudonym, w, h, dpi);
+            graphics.drawImage(source, 0, 0, width, height, x, y, x + width, y + height, null);
         } finally {
-            g.dispose();
+            graphics.dispose();
+        }
+        return cropped;
+    }
+
+    private static BufferedImage crop(BufferedImage source, Region region) {
+        int x = (int) Math.round(region.x() * source.getWidth());
+        int y = (int) Math.round(region.y() * source.getHeight());
+        int width = (int) Math.round(region.width() * source.getWidth());
+        int height = (int) Math.round(region.height() * source.getHeight());
+        return crop(source, x, y, width, height);
+    }
+
+    private static Region cropWithoutCuts(Region crop, int templatePage, MaskRegions regions)
+            throws MaskException {
+        Region result = crop;
+        for (CutRegion cut : regions.cutRegions()) {
+            if (cut.templatePage() == templatePage) result = subtractEdgeRegion(result, cut.region());
+        }
+        return result;
+    }
+
+    private static Region subtractEdgeRegion(Region crop, Region removal) throws MaskException {
+        // A pointer-drawn region very rarely lands at exactly 0 or 1.  Treat a
+        // one-percent gap as the page edge; otherwise a visually edge-aligned
+        // detachable strip (for example right=0.991) fails at worker time.
+        final double epsilon = 0.01;
+        double cropRight = crop.x() + crop.width();
+        double removalRight = removal.x() + removal.width();
+        boolean intersects = removal.x() < cropRight - epsilon && removalRight > crop.x() + epsilon
+            && removal.y() < crop.y() + crop.height() - epsilon
+            && removal.y() + removal.height() > crop.y() + epsilon;
+        if (!intersects) return crop;
+        boolean spansHeight = removal.y() <= crop.y() + epsilon
+            && removal.y() + removal.height() >= crop.y() + crop.height() - epsilon;
+        if (!spansHeight) throw new MaskException("MASK_NOT_EDGE", "cut region must span the full page height");
+        if (removal.x() <= crop.x() + epsilon) {
+            double newX = Math.min(cropRight, removalRight);
+            return new Region(newX, crop.y(), cropRight - newX, crop.height());
+        }
+        if (removalRight >= cropRight - epsilon) {
+            double newRight = Math.max(crop.x(), removal.x());
+            return new Region(crop.x(), crop.y(), newRight - crop.x(), crop.height());
+        }
+        throw new MaskException("MASK_NOT_EDGE", "cut region must touch a crop edge");
+    }
+
+    private static void addImagePage(PDDocument out, BufferedImage image, int dpi) throws java.io.IOException {
+        PDImageXObject xImage = LosslessFactory.createFromImage(out, image);
+        // PDFRenderer applies CropBox/rotation. Size the output from the bitmap
+        // itself so a cropped page cannot be stretched back to the spread size.
+        float outputWidth = (float) (image.getWidth() * 72.0 / dpi);
+        float outputHeight = (float) (image.getHeight() * 72.0 / dpi);
+        PDPage page = new PDPage(new PDRectangle(outputWidth, outputHeight));
+        out.addPage(page);
+        try (PDPageContentStream cs = new PDPageContentStream(out, page)) {
+            cs.drawImage(xImage, 0, 0, outputWidth, outputHeight);
         }
     }
 
-    private void drawPseudonym(Graphics2D g, MaskRegions regions, String pseudonym,
-                               int imgW, int imgH, int dpi) {
-        Region print = regions.print();
-        int px = (int) Math.round(print.x() * imgW);
-        int py = (int) Math.round(print.y() * imgH);
-        int pw = (int) Math.round(print.width() * imgW);
-        int ph = (int) Math.round(print.height() * imgH);
+    private record RenderedSide(BufferedImage image, int dpi) {}
 
-        // fontSize is in PDF points; scale to rendered pixels via dpi/72.
-        int fontPx = Math.max(8, (int) Math.round(regions.fontSize() * dpi / 72.0));
-        Font font = new Font("SansSerif",
-            regions.fontName() != null && regions.fontName().toLowerCase().contains("bold")
-                ? Font.BOLD : Font.PLAIN, fontPx);
-        g.setFont(font);
-        g.setColor(Color.BLACK);
-
-        FontMetrics fm = g.getFontMetrics();
-        int textW = fm.stringWidth(pseudonym);
-        int textH = fm.getAscent();
-        int tx;
-        String align = regions.align() == null ? "CENTER" : regions.align().toUpperCase();
-        switch (align) {
-            case "LEFT" -> tx = px + MARGIN_PX;
-            case "RIGHT" -> tx = px + pw - textW - MARGIN_PX;
-            default -> tx = px + (pw - textW) / 2;
-        }
-        int ty = py + (ph + textH) / 2 - fm.getDescent();
-        g.drawString(pseudonym, tx, ty);
-    }
 
     private int resolveDpi(double pageWidthPt, double pageHeightPt) throws LimitExceededException {
         double pixelsAtDpi = pageWidthPt * pageHeightPt * renderDpi * renderDpi / (72.0 * 72.0);
@@ -236,21 +264,29 @@ public class PageMasker {
     }
 
     private void validateRegions(MaskRegions regions) throws MaskException {
-        if (regions == null || regions.mask() == null || regions.print() == null) {
-            throw new MaskException("MASK_REGION_MISSING", "template has no mask/print region");
+        if (regions == null || regions.cutRegions().isEmpty() || regions.templatePageCount() < 1) {
+            throw new MaskException("CUT_REGION_MISSING", "template has no cut region");
         }
-        for (Region r : new Region[]{regions.mask(), regions.print()}) {
-            if (r.x() < 0 || r.y() < 0 || r.width() <= 0 || r.height() <= 0
-                    || r.x() + r.width() > 1.0 || r.y() + r.height() > 1.0) {
-                throw new MaskException("INVALID_REGION", "region out of bounds: " + r);
+        for (CropRegion crop : regions.cropRegions()) {
+            if (crop.templatePage() < 1 || crop.templatePage() > regions.templatePageCount()
+                    || crop.outputOrder() < 1) {
+                throw new MaskException("INVALID_CROP", "crop page and order must be positive");
+            }
+            Region region = crop.region();
+            if (region == null || region.x() < 0 || region.y() < 0 || region.width() <= 0
+                    || region.height() <= 0 || region.x() + region.width() > 1.0
+                    || region.y() + region.height() > 1.0) {
+                throw new MaskException("INVALID_CROP", "crop region out of bounds");
             }
         }
-        Region m = regions.mask();
-        Region p = regions.print();
-        if (p.x() < m.x() || p.y() < m.y()
-                || p.x() + p.width() > m.x() + m.width()
-                || p.y() + p.height() > m.y() + m.height()) {
-            throw new MaskException("INVALID_REGION", "print region must be inside mask region");
+        for (CutRegion cut : regions.cutRegions()) {
+            Region region = cut.region();
+            if (cut.templatePage() < 1 || cut.templatePage() > regions.templatePageCount()
+                    || region == null || region.x() < 0 || region.y() < 0 || region.width() <= 0
+                    || region.height() <= 0 || region.x() + region.width() > 1.0
+                    || region.y() + region.height() > 1.0) {
+                throw new MaskException("INVALID_CUT", "cut region out of bounds");
+            }
         }
     }
 

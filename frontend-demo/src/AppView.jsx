@@ -4,6 +4,7 @@ import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "./App.css";
 import "./template.css";
 import "./rubric.css";
+import "./grading-workspace.css";
 import { authApi, examApi, gradingApi } from "./api/index.js";
 import Button from "./components/Button";
 import Modal from "./components/Modal";
@@ -21,13 +22,12 @@ const submissionStatusLabel = {
   REVIEW_REQUIRED: 'Cần xử lý',
   COMPLETED: 'Đã chấm',
 };
-const paperRows = (submissions) => submissions.map((submission) => [submission.pseudonym ?? submission.pseudonymValue ?? '—', '—', '—', '—', submission.totalScore?.toFixed?.(2) ?? '—', submissionStatusLabel[submission.status] ?? submission.status ?? 'Chưa chấm']);
+const paperRows = (submissions) => submissions.map((submission) => [submission.pseudonym ?? submission.pseudonymValue ?? '—', submission.totalScore?.toFixed?.(2) ?? '—', submissionStatusLabel[submission.status] ?? submission.status ?? 'Chưa chấm']);
 const reviewRows = (reviews) => reviews.map((review) => [review.pseudonym ?? review.pseudonymValue ?? '—', review.graderOneScore?.toFixed?.(2) ?? '—', review.graderTwoScore?.toFixed?.(2) ?? '—', review.finalScore?.toFixed?.(2) ?? '—', review.reason ?? review.status ?? '—']);
-const rubric = [];
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
-function Header({ crumb, title, children }) {
+function Header({ crumb, title, children, compact = false }) {
   return (
-    <header className="topbar">
+    <header className={`topbar${compact ? " topbar-compact" : ""}`}>
       <div>
         <p className="crumb">{crumb}</p>
         <h1>{title}</h1>
@@ -69,10 +69,85 @@ const accessTypes = {
   council: { apiRole: "COUNCIL", icon: "♙", title: "Hội đồng chấm thi", detail: "Rà soát chênh lệch và quyết định điểm chốt." },
   grader: { apiRole: "GRADER", icon: "✎", title: "Giám khảo", detail: "Nhận phân công và chấm bài độc lập." },
 };
+function RubricStructureEditor({ examId, action }) {
+  const [items, setItems] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const nodeId = () => crypto.randomUUID();
+  const normalize = (nodes) => nodes.map((node) => ({ id: nodeId(), content: node.content ?? "", maxScore: node.maxScore ?? "", children: normalize(node.children ?? []) }));
+  useEffect(() => { let cancelled = false; examApi.listQuestions(examId).then((nodes) => { if (!cancelled) setItems(normalize(Array.isArray(nodes) ? nodes : [])); }).catch(() => { if (!cancelled) setItems([]); }).finally(() => { if (!cancelled) setLoaded(true); }); return () => { cancelled = true; }; }, [examId]);
+  const change = (id, field, value, nodes = items) => nodes.map((node) => node.id === id ? { ...node, [field]: value } : { ...node, children: change(id, field, value, node.children) });
+  const appendChild = (id, nodes = items) => nodes.map((node) => node.id === id ? { ...node, children: [...node.children, { id: nodeId(), content: "", maxScore: "", children: [] }] } : { ...node, children: appendChild(id, node.children) });
+  const remove = (id, nodes = items) => nodes.filter((node) => node.id !== id).map((node) => ({ ...node, children: remove(id, node.children) }));
+  const maximum = (node) => node.children.length ? node.children.reduce((sum, child) => sum + maximum(child), 0) : Number(node.maxScore || 0);
+  const toPayload = (nodes, prefix = "") => nodes.map((node, index) => {
+    const suffix = prefix ? String.fromCharCode(97 + index) : String(index + 1);
+    const code = `${prefix}${suffix}`;
+    const children = toPayload(node.children, code);
+    return children.length ? { code, content: node.content.trim(), children } : { code, content: node.content.trim(), maxScore: Number(node.maxScore) };
+  });
+  const save = (event) => {
+    event.preventDefault();
+    const payload = toPayload(items);
+    const invalid = (nodes) => nodes.some((node) => !node.content || (!node.children && (!Number.isFinite(node.maxScore) || node.maxScore < 0)) || (node.children && invalid(node.children)));
+    if (!payload.length || invalid(payload)) { action(() => Promise.reject(new Error("Mỗi câu/ý cần có nội dung; các ý cuối cần điểm tối đa không âm.")), ""); return; }
+    action(() => examApi.replaceQuestionTree(examId, payload), "Đã lưu cấu trúc rubric");
+  };
+  const rows = (nodes, depth = 0) => nodes.map((node, index) => <div className="rubric-editor-row" key={node.id} style={{ marginLeft: `${depth * 20}px` }}><b>{depth ? "Ý" : "Câu"} {depth ? String.fromCharCode(97 + index) : index + 1}</b><input value={node.content} placeholder={depth ? "Nội dung ý nhỏ" : "Nội dung câu hỏi"} onChange={(event) => setItems(change(node.id, "content", event.target.value))} /><input type="number" min="0" step=".25" disabled={node.children.length > 0} value={node.children.length ? maximum(node) : node.maxScore} placeholder="Điểm" onChange={(event) => setItems(change(node.id, "maxScore", event.target.value))} /><small>{node.children.length ? "Tự tính từ ý con" : "Điểm tối đa"}</small><button type="button" onClick={() => setItems(appendChild(node.id))}>+ Ý</button><button type="button" className="danger" onClick={() => setItems(remove(node.id))}>Xóa</button>{node.children.length > 0 && <div className="rubric-editor-children">{rows(node.children, depth + 1)}</div>}</div>);
+  return <section><b>Cấu trúc câu hỏi và ý nhỏ</b><small>Thêm câu và các ý con trực tiếp. Chỉ ý cuối mới nhập điểm; điểm câu cha tự cộng.</small><form className="rubric-editor" onSubmit={save}>{!loaded ? <p>Đang tải cấu trúc rubric…</p> : <>{rows(items)}<Button type="button" className="secondary" onClick={() => setItems((current) => [...current, { id: nodeId(), content: "", maxScore: "", children: [] }])}>＋ Thêm câu</Button><div className="actions"><Button type="submit">Lưu cấu trúc rubric</Button></div></>}</form></section>;
+}
 function SetupExam({ examId, initialTemplateId, templates, close, refresh }) {
-  const [message, setMessage] = useState(""); const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [rubrics, setRubrics] = useState([]);
+  const [rubricUrl, setRubricUrl] = useState("");
+  const [selectedRubricId, setSelectedRubricId] = useState("");
+  const [viewingRubric, setViewingRubric] = useState("");
+  const [uploadingRubric, setUploadingRubric] = useState(false);
+  const [activatingRubric, setActivatingRubric] = useState("");
   const action = async (work, ok) => { setError(""); try { await work(); setMessage(ok); refresh(); } catch (cause) { setError(cause.message); } };
-  return <Modal title="Thiết lập kỳ thi" close={close}><div className="form"><section><b>Mẫu giấy thi *</b><small>Phải có mẫu trước khi tải bài thi để hệ thống che đúng vùng thông tin.</small><form className="compact" onSubmit={(e)=>{e.preventDefault();const templateId=new FormData(e.currentTarget).get("templateId");if(!templateId){setError("Hãy chọn mẫu giấy thi.");return;}action(()=>examApi.setTemplate(examId,templateId),"Đã cập nhật mẫu giấy thi");}}><label>Mẫu áp dụng<select name="templateId" required defaultValue={initialTemplateId ?? ""}><option value="" disabled>Chọn mẫu giấy thi</option>{templates.map((template)=><option key={template.templateId} value={template.templateId}>{template.name}</option>)}</select></label><div className="actions"><Button type="submit" disabled={!templates.length}>Lưu mẫu giấy thi</Button></div></form></section><section><b>Thêm câu hỏi</b><form className="form-grid compact" onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);action(()=>examApi.addQuestion(examId,{orderNo:Number(f.get("orderNo")),content:f.get("content"),maxScore:Number(f.get("maxScore")),required:true}),"Đã thêm câu hỏi");}}><label>Thứ tự<input name="orderNo" type="number" min="1" required /></label><label>Nội dung<input name="content" required /></label><label>Điểm tối đa<input name="maxScore" type="number" min="0" step=".25" required /></label><div className="actions"><Button type="submit">Lưu câu hỏi</Button></div></form></section><section><b>Tạo rubric</b><form onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);action(async()=>{const created=await examApi.createRubric(examId,JSON.parse(f.get("content")));await examApi.activateRubric(examId,created.rubricId);},"Đã tạo và kích hoạt rubric");}}><label className="feedback">Nội dung JSON<textarea name="content" defaultValue={'{"instructions":"Chấm theo đáp án đã phê duyệt"}'} /></label><div className="actions"><Button type="submit">Lưu rubric</Button></div></form></section><section><b>Import danh sách thí sinh (CSV)</b><form onSubmit={(e)=>{e.preventDefault();const file=new FormData(e.currentTarget).get("file");if(!(file instanceof File)||file.size===0){setError("Hãy chọn tệp CSV trước khi import.");return;}action(async()=>{const result=await examApi.importRoster(examId,file);return result;},"Đã import roster");}}><label className="upload">⇧ <b>Chọn tệp CSV</b><input name="file" type="file" accept=".csv,text/csv" required /></label><small>Header bắt buộc: candidateNumber, fullName; tùy chọn: className.</small><div className="actions"><Button type="submit">Import danh sách</Button></div></form></section>{message&&<p className="success">{message}</p>}{error&&<p className="form-error">{error}</p>}</div></Modal>;
+  const loadRubrics = async () => {
+    const items = await examApi.listRubrics(examId);
+    setRubrics(Array.isArray(items) ? items : []);
+    return Array.isArray(items) ? items : [];
+  };
+  const showRubric = async (rubricId) => {
+    setViewingRubric(rubricId); setSelectedRubricId(rubricId); setError("");
+    try {
+      const source = await examApi.rubricPdf(examId, rubricId);
+      setRubricUrl(source.url);
+    } catch (cause) { setError(cause.message || "Không thể tải PDF hướng dẫn chấm."); }
+    finally { setViewingRubric(""); }
+  };
+  useEffect(() => { let cancelled = false; examApi.listRubrics(examId).then((items) => { if (!cancelled) setRubrics(Array.isArray(items) ? items : []); }).catch((cause) => { if (!cancelled) setError(cause.message || "Không thể tải danh sách rubric."); }); return () => { cancelled = true; }; }, [examId]);
+  const uploadRubric = async (event) => {
+    event.preventDefault();
+    const file = new FormData(event.currentTarget).get("rubricPdf");
+    if (!(file instanceof File) || file.size === 0) { setError("Hãy chọn tệp PDF hướng dẫn chấm."); return; }
+    setUploadingRubric(true); setError("");
+    try {
+      const uploaded = await examApi.uploadRubricPdf(examId, file);
+      await loadRubrics(); await showRubric(uploaded.rubricId);
+      setMessage("Đã tải rubric PDF lên MinIO"); refresh();
+    } catch (cause) { setError(cause.message || "Không thể tải rubric PDF lên MinIO."); }
+    finally { setUploadingRubric(false); }
+  };
+  const activateRubric = async (rubric) => {
+    setActivatingRubric(rubric.rubricId); setError("");
+    try {
+      await examApi.activateRubric(examId, rubric.rubricId);
+      await loadRubrics(); await showRubric(rubric.rubricId);
+      setMessage(`Đã kích hoạt ${rubric.fileName}. PDF này sẽ được dùng khi chấm bài.`); refresh();
+    } catch (cause) { setError(cause.message || "Không thể kích hoạt rubric PDF."); }
+    finally { setActivatingRubric(""); }
+  };
+  return <Modal title="Thiết lập kỳ thi" close={close}><div className="form">
+    <section><b>Mẫu giấy thi *</b><small>Phải có mẫu trước khi tải bài thi để hệ thống che đúng vùng thông tin.</small><form className="compact" onSubmit={(e)=>{e.preventDefault();const templateId=new FormData(e.currentTarget).get("templateId");if(!templateId){setError("Hãy chọn mẫu giấy thi.");return;}action(()=>examApi.setTemplate(examId,templateId),"Đã cập nhật mẫu giấy thi");}}><label>Mẫu áp dụng<select name="templateId" required defaultValue={initialTemplateId ?? ""}><option value="" disabled>Chọn mẫu giấy thi</option>{templates.map((template)=><option key={template.templateId} value={template.templateId}>{template.name}</option>)}</select></label><div className="actions"><Button type="submit" disabled={!templates.length}>Lưu mẫu giấy thi</Button></div></form></section>
+    <section><b>Hướng dẫn chấm PDF</b><small>PDF gốc được tải qua Gateway vào bucket MinIO riêng. Hãy kích hoạt một PDF để giám khảo dùng nó khi chấm.</small><form onSubmit={uploadRubric}><label className="upload">⇧ <b>Chọn tệp PDF</b><input name="rubricPdf" type="file" accept="application/pdf,.pdf" required /></label><div className="actions"><Button type="submit" disabled={uploadingRubric}>{uploadingRubric ? "Đang tải lên…" : "Tải rubric PDF"}</Button></div></form>{rubrics.filter((rubric) => rubric.fileName).length > 0 && <div className="rubric-pdf-picker"><b>PDF đã tải</b>{rubrics.filter((rubric) => rubric.fileName).map((rubric) => <div className="rubric-pdf-item" key={rubric.rubricId}><Button type="button" className={rubric.rubricId === selectedRubricId ? "" : "secondary"} disabled={viewingRubric === rubric.rubricId} onClick={() => showRubric(rubric.rubricId)}>{viewingRubric === rubric.rubricId ? "Đang mở…" : rubric.fileName}</Button><span className={rubric.status === "ACTIVE" ? "status da-cham" : "status"}>{rubric.status === "ACTIVE" ? "Đang dùng" : rubric.status === "UPLOADING" ? "Đang tải" : "Bản nháp"}</span>{rubric.status === "DRAFT" && <Button type="button" disabled={activatingRubric === rubric.rubricId} onClick={() => activateRubric(rubric)}>{activatingRubric === rubric.rubricId ? "Đang kích hoạt…" : "Kích hoạt"}</Button>}</div>)}</div>}{rubricUrl && <div className="rubric-pdf-preview"><div><b>Xem trước hướng dẫn chấm</b><Button type="button" className="secondary" onClick={() => window.open(rubricUrl, "_blank", "noopener,noreferrer")}>Mở tab mới</Button></div><iframe title="PDF hướng dẫn chấm" src={rubricUrl} /></div>}</section>
+    <RubricStructureEditor examId={examId} action={action} />
+    <section><b>Tạo rubric thủ công</b><form onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);action(async()=>{const created=await examApi.createRubric(examId,JSON.parse(f.get("content")));await examApi.activateRubric(examId,created.rubricId);},"Đã tạo và kích hoạt rubric");}}><label className="feedback">Nội dung JSON<textarea name="content" defaultValue={'{"instructions":"Chấm theo đáp án đã phê duyệt"}'} /></label><div className="actions"><Button type="submit">Lưu rubric</Button></div></form></section>
+    <section><b>Import danh sách thí sinh (CSV)</b><form onSubmit={(e)=>{e.preventDefault();const file=new FormData(e.currentTarget).get("file");if(!(file instanceof File)||file.size===0){setError("Hãy chọn tệp CSV trước khi import.");return;}action(()=>examApi.importRoster(examId,file),"Đã import roster");}}><label className="upload">⇧ <b>Chọn tệp CSV</b><input name="file" type="file" accept=".csv,text/csv" required /></label><small>Header bắt buộc: candidateNumber, fullName; tùy chọn: className.</small><div className="actions"><Button type="submit">Import danh sách</Button></div></form></section>
+    {message&&<p className="success">{message}</p>}{error&&<p className="form-error">{error}</p>}
+  </div></Modal>;
 }
 function CreateModal({ close, onCreated, templates }) {
   const [cross, setCross] = useState(true);
@@ -265,7 +340,11 @@ function OfficeHome({ open, create, exams }) {
 function TemplateEditor({ close, onCreated }) {
   const [file, setFile] = useState(null);
   const [step, setStep] = useState("form");
-  const [masks, setMasks] = useState([]);
+  const [cuts, setCuts] = useState([]);
+  const [crops, setCrops] = useState([]);
+  const [tool, setTool] = useState("cut");
+  const [previewPage, setPreviewPage] = useState(1);
+  const [pageCount, setPageCount] = useState(1);
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -281,7 +360,8 @@ function TemplateEditor({ close, onCreated }) {
         const data = new Uint8Array(await file.arrayBuffer());
         documentTask = pdfjsLib.getDocument({ data });
         const pdf = await documentTask.promise;
-        const page = await pdf.getPage(1);
+        setPageCount(pdf.numPages);
+        const page = await pdf.getPage(Math.min(previewPage, pdf.numPages));
         const raw = page.getViewport({ scale: 1 });
         const scale = Math.min(1.25, 700 / raw.width);
         const viewport = page.getViewport({ scale });
@@ -294,7 +374,7 @@ function TemplateEditor({ close, onCreated }) {
     };
     render();
     return () => { cancelled = true; documentTask?.destroy(); };
-  }, [step, file]);
+  }, [step, file, previewPage]);
   const startMarking = (event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -303,31 +383,76 @@ function TemplateEditor({ close, onCreated }) {
     setError(""); setStep("mask");
   };
   const position = (event) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const canvasBounds = canvasRef.current?.getBoundingClientRect();
+    const bounds = canvasBounds?.width && canvasBounds?.height
+      ? canvasBounds
+      : event.currentTarget.getBoundingClientRect();
     return { x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)), y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) };
+  };
+  const boundedRegion = ({ x, y, width, height }) => {
+    const left = Math.max(0, Math.min(1, x));
+    const top = Math.max(0, Math.min(1, y));
+    return {
+      x: left,
+      y: top,
+      width: Math.max(0, Math.min(1 - left, width)),
+      height: Math.max(0, Math.min(1 - top, height)),
+    };
+  };
+  // A cut must remove an edge strip so the remaining page is still rectangular.
+  // Always snap it to the nearest horizontal page boundary before persisting.
+  const snapCutToPageEdge = ({ x, y, width, height }) => {
+    const region = boundedRegion({ x, y, width, height });
+    const right = region.x + region.width;
+    if (region.x <= 1 - right) return { x: 0, y: 0, width: right, height: 1 };
+    return { x: region.x, y: 0, width: 1 - region.x, height: 1 };
   };
   const beginMask = (event) => {
     if (rendering) return;
     const { x, y } = position(event);
-    const id = crypto.randomUUID(); activeMask.current = { id, startX: x, startY: y };
+    if (tool === "split") {
+      setCrops((current) => [...current.filter((split) => split.page !== previewPage), { id: crypto.randomUUID(), page: previewPage, x }]);
+      return;
+    }
+    const id = crypto.randomUUID(); activeMask.current = { id, startX: x, startY: y, tool };
     event.currentTarget.setPointerCapture(event.pointerId);
-    setMasks((current) => [...current, { id, x, y, width: 0, height: 0 }]);
+    setCuts((current) => [...current, { id, page: previewPage, x, y, width: 0, height: 0 }]);
   };
   const resizeMask = (event) => {
     const active = activeMask.current;
     if (!active || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const { x, y } = position(event);
-    setMasks((current) => current.map((mask) => mask.id === active.id ? { ...mask, x: Math.min(active.startX, x), y: Math.min(active.startY, y), width: Math.abs(x - active.startX), height: Math.abs(y - active.startY) } : mask));
+    const resize = (region) => region.id === active.id ? {
+      ...region,
+      ...snapCutToPageEdge({
+        x: Math.min(active.startX, x), y: Math.min(active.startY, y),
+        width: Math.abs(x - active.startX), height: Math.abs(y - active.startY),
+      }),
+    } : region;
+    setCuts((current) => current.map(resize));
+  };
+  const endMarking = (event) => {
+    const active = activeMask.current;
+    activeMask.current = null;
+    if (active) setCuts((current) => current.filter((cut) => cut.id !== active.id || cut.width > 0.005));
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
   };
   const save = async () => {
-    if (!masks.length) { setError("Hãy kéo chuột để đánh dấu ít nhất một vùng cần che."); return; }
+    if (!crops.length) { setError("Hãy bấm để đặt ít nhất một đường chia trang."); return; }
+    const savedCuts = cuts.filter((cut) => cut.width > 0.005);
+    if (!savedCuts.length) { setError("Hãy kéo chuột để đánh dấu ít nhất một vùng cần cắt bỏ."); return; }
     setSaving(true); setError("");
     try {
-      await onCreated({ ...draft, pageWidth: 595, pageHeight: 842, masks: masks.map(({ x, y, width, height }) => ({ page: 1, x, y, width, height })) }, file);
+      await onCreated({ ...draft, pageWidth: 595, pageHeight: 842,
+        cuts: savedCuts.map(({ page, ...region }) => ({ page, ...snapCutToPageEdge(region) })),
+        crops: crops.flatMap(({ page, x }) => {
+          const splitX = Math.max(0, Math.min(1, x));
+          return [{ page, order: page === 1 ? 4 : page * 2 - 2, x: 0, y: 0, width: splitX, height: 1 }, { page, order: page === 1 ? 1 : page * 2 - 1, x: splitX, y: 0, width: 1 - splitX, height: 1 }];
+        }) }, file);
       close();
     } catch (cause) { setError(cause.message || "Không thể lưu mẫu giấy thi."); } finally { setSaving(false); }
   };
-  return <Modal title={step === "form" ? "Thêm mẫu giấy thi" : "Đánh dấu vùng cần che"} close={close}>
+  return <Modal title={step === "form" ? "Thêm mẫu giấy thi" : "Cắt vùng thông tin trên mẫu"} close={close}>
     {step === "form" ? <form className="form" onSubmit={startMarking}>
       <div className="form-grid">
         <label>Tên mẫu giấy thi *<input name="name" required placeholder="Ví dụ: Tự luận A4 - học kỳ 1" /></label>
@@ -338,13 +463,16 @@ function TemplateEditor({ close, onCreated }) {
       </section>
       {error && <p className="form-error">{error}</p>}<div className="actions"><Button className="secondary" onClick={close}>Hủy</Button><Button type="submit">Tiếp tục đánh dấu</Button></div>
     </form> : <div className="template-editor">
-      <p>Kéo chuột trên bản xem trước để khoanh các khu vực chứa thông tin cần ẩn. Vùng đỏ sẽ được che khi xử lý bài thi; mã phách được in tự động ở giữa vùng che.</p>
-      <div className="pdf-preview" onPointerDown={beginMask} onPointerMove={resizeMask} onPointerUp={(event) => { activeMask.current = null; event.currentTarget.releasePointerCapture?.(event.pointerId); }}>
+      <div className="actions"><Button type="button" className={tool === "cut" ? "" : "secondary"} onClick={() => setTool("cut")}>Cắt bỏ vùng đánh dấu</Button><Button type="button" className={tool === "split" ? "" : "secondary"} onClick={() => setTool("split")}>Đường chia trang</Button>{pageCount > 1 && <><Button type="button" className="secondary" disabled={previewPage === 1} onClick={() => setPreviewPage((page) => page - 1)}>← Mặt trước</Button><span>Mặt {previewPage}/{pageCount}</span><Button type="button" className="secondary" disabled={previewPage === pageCount} onClick={() => setPreviewPage((page) => page + 1)}>Mặt sau →</Button></>}</div>
+      <p>{tool === "cut" ? "Kéo chọn dải thông tin cần bỏ. Khi kéo, vùng sẽ tự kéo dài hết chiều cao và bám vào biên gần nhất." : "Bấm vào vị trí cần chia dọc. Mỗi mặt chỉ có một đường chia."}</p>
+      <div className="pdf-preview" onPointerDown={beginMask} onPointerMove={resizeMask} onPointerUp={endMarking}>
         <canvas ref={canvasRef} aria-label="Trang đầu PDF mẫu" />
+        <span className="pdf-page-boundary" aria-hidden="true" />
         {rendering && <span className="pdf-rendering">Đang dựng trang PDF…</span>}
-        {masks.map((mask) => <span key={mask.id} className="mask-region" style={{ left: `${mask.x * 100}%`, top: `${mask.y * 100}%`, width: `${mask.width * 100}%`, height: `${mask.height * 100}%` }} />)}
+        {cuts.filter((cut) => cut.page === previewPage).map((cut) => <span key={cut.id} className="mask-region" style={{ left: `${cut.x * 100}%`, top: "0", width: `${cut.width * 100}%`, height: "100%" }} />)}
+        {crops.filter((split) => split.page === previewPage).map((split) => <span key={split.id} className="mask-region" style={{ left: `${split.x * 100}%`, top: "0", width: "0", height: "100%" }} />)}
       </div>
-      <div className="mask-list"><b>{masks.length} vùng cần che</b>{masks.map((mask, index) => <button type="button" key={mask.id} onClick={() => setMasks((current) => current.filter((item) => item.id !== mask.id))}>Xóa vùng {index + 1}</button>)}</div>
+      <div className="mask-list"><b>{tool === "cut" ? `${cuts.length} vùng cắt bỏ` : `${crops.length} đường chia`}</b>{tool === "cut" ? cuts.map((cut, index) => <button type="button" key={cut.id} onClick={() => setCuts((current) => current.filter((item) => item.id !== cut.id))}>Xóa vùng {index + 1}</button>) : crops.map((split) => <button type="button" key={split.id} onClick={() => setCrops((current) => current.filter((item) => item.id !== split.id))}>Xóa đường chia mặt {split.page}</button>)}</div>
       {error && <p className="form-error">{error}</p>}<div className="actions"><Button className="secondary" onClick={() => setStep("form")}>← Quay lại</Button><Button onClick={save} disabled={saving}>{saving ? "Đang tải lên…" : "Lưu và tải lên backend"}</Button></div>
     </div>}
   </Modal>;
@@ -358,9 +486,9 @@ function TemplateList({ templates, create, remove }) {
     try { await remove(template.templateId); } catch (cause) { setError(cause.message || "Không thể xóa mẫu giấy thi."); } finally { setDeleting(null); }
   };
   return <><Header crumb="PHÒNG KHẢO THÍ / MẪU GIẤY THI" title="Quản lý mẫu giấy thi"><Button onClick={create}>＋ Thêm mẫu giấy thi</Button></Header><main className="content">
-    <div className="intro"><div><h2>Mẫu giấy thi</h2><p>Tạo mẫu PDF và đánh dấu các vùng cần che để ẩn danh bài làm trước khi chấm.</p></div></div>
+    <div className="intro"><div><h2>Mẫu giấy thi</h2><p>Tạo mẫu PDF và đánh dấu các dải thông tin cần cắt bỏ để ẩn danh bài làm trước khi chấm.</p></div></div>
     {error && <p className="form-error">{error}</p>}
-    <section className="table-box"><Table headers={["Tên mẫu", "Mô tả", "Kích thước", "Vùng che", "Ngày tạo", ""]} rows={templates.map((template) => [template.name, template.description || "—", `${template.pageWidth} × ${template.pageHeight} pt`, `${template.maskCount ?? template.masks?.length ?? 0} vùng`, template.createdAt ? new Date(template.createdAt).toLocaleDateString("vi-VN") : "—"])} action={(row, index) => { const template = templates[index]; return <Button className="danger" disabled={deleting === template.templateId} onClick={() => destroy(template)}>{deleting === template.templateId ? "Đang xóa…" : "Xóa"}</Button>; }} />
+    <section className="table-box"><Table headers={["Tên mẫu", "Mô tả", "Kích thước", "Vùng cắt", "Ngày tạo", ""]} rows={templates.map((template) => [template.name, template.description || "—", `${template.pageWidth} × ${template.pageHeight} pt`, `${template.maskCount ?? template.masks?.length ?? 0} vùng`, template.createdAt ? new Date(template.createdAt).toLocaleDateString("vi-VN") : "—"])} action={(row, index) => { const template = templates[index]; return <Button className="danger" disabled={deleting === template.templateId} onClick={() => destroy(template)}>{deleting === template.templateId ? "Đang xóa…" : "Xóa"}</Button>; }} />
       {!templates.length && <div className="empty-state">Chưa có mẫu giấy thi. Hãy thêm mẫu PDF đầu tiên của bạn.</div>}
     </section>
   </main></>;
@@ -378,6 +506,7 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
   const [assigning, setAssigning] = useState(false);
   const [uploadedCandidates, setUploadedCandidates] = useState({});
   const [uploadingCandidateId, setUploadingCandidateId] = useState(null);
+  const [retryingSubmissionId, setRetryingSubmissionId] = useState(null);
   const [candidates, setCandidates] = useState([]);
   const [bindings, setBindings] = useState([]);
   const [candidateError, setCandidateError] = useState("");
@@ -397,7 +526,7 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
       .finally(() => { if (!aborter.signal.aborted) setCandidatesLoading(false); });
     return () => aborter.abort();
   }, [exam.examId, revision]);
-  const statusText = { UPLOADING: "Đang tải lên", UPLOADED: "Đã tải lên · chờ kiểm tra", VALIDATING: "Đang kiểm tra PDF", ANONYMIZING: "Đang ẩn danh", READY_FOR_GRADING: "Sẵn sàng chấm", REVIEW_REQUIRED: "Cần xử lý", FAILED: "Xử lý thất bại", COMPLETED: "Đã chấm" };
+  const statusText = { UPLOADING: "Đang tải lên", UPLOADED: "Đã tải lên · chờ kiểm tra", VALIDATING: "Đang kiểm tra PDF", ANONYMIZING: "Đang ẩn danh", READY_FOR_GRADING: "Sẵn sàng chấm", GRADING: "Đang chấm", REVIEW_REQUIRED: "Cần xử lý", FAILED: "Xử lý thất bại", COMPLETED: "Đã chấm", FINALIZED: "Đã chốt" };
   const rows = candidates.map((candidate) => {
     const binding = bindings.find((item) => item.candidateId === candidate.candidateId);
     const submission = binding ? submissions.find((item) => item.submissionId === binding.submissionId) : null;
@@ -456,7 +585,12 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
             issueAt={5}
             action={(row) => {
               const candidate = candidates.find((item) => item.candidateNumber === row[2]);
+              const binding = candidate ? bindings.find((item) => item.candidateId === candidate.candidateId) : null;
+              const submission = binding ? submissions.find((item) => item.submissionId === binding.submissionId) : null;
               const isUploading = uploadingCandidateId && uploadingCandidateId === candidate?.candidateId;
+              const canRetry = submission && ["FAILED", "REVIEW_REQUIRED", "VALIDATING"].includes(submission.status);
+
+              if (canRetry) return <div className="actions"><Button disabled={retryingSubmissionId === submission.submissionId} onClick={async () => { if (submission.status === "VALIDATING" && !window.confirm("Chỉ dùng khi job đã treo. Hệ thống sẽ gửi lại job validate hiện có. Tiếp tục?")) return; setRetryingSubmissionId(submission.submissionId); try { await examApi.retrySubmissionValidation(submission.submissionId, { recoverStalled: submission.status === "VALIDATING" }); setCandidateError(""); refresh(); } catch (cause) { setCandidateError(cause.message || "Không thể thử lại xử lý bài thi."); } finally { setRetryingSubmissionId(null); } }}>{retryingSubmissionId === submission.submissionId ? "Đang thử lại…" : submission.status === "VALIDATING" ? "Khôi phục job" : "Thử lại"}</Button>{submission.status === "REVIEW_REQUIRED" && <Button className="secondary" disabled={retryingSubmissionId === submission.submissionId} onClick={async () => { if (!window.confirm("Chỉ dùng khi phòng khảo thí xác nhận bài đúng mẫu nhưng kích thước scan lệch. Tiếp tục?")) return; setRetryingSubmissionId(submission.submissionId); try { await examApi.retrySubmissionValidation(submission.submissionId, { forceTemplateSize: true }); setCandidateError(""); refresh(); } catch (cause) { setCandidateError(cause.message || "Không thể thử lại có ngoại lệ."); } finally { setRetryingSubmissionId(null); } }}>Bỏ qua lệch mẫu</Button>}</div>;
 
               return (
                 <label className="upload-btn">
@@ -474,6 +608,7 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
                         await examApi.uploadSubmission(exam, candidate, file, { templateId: exam.templateId });
                         setUploadedCandidates((current) => ({ ...current, [row[2]]: true }));
                         setCandidateError("");
+                        refresh();
                       } catch (cause) {
                         setCandidateError(cause.message || "Không thể tải lên bài thi.");
                       } finally {
@@ -502,47 +637,6 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
   );
 }
 function Finalize({ back }) {
-  const rows = [
-    [
-      "P-9K4M",
-      "Nguyễn Minh An",
-      "1.50",
-      "1.50",
-      "3.25",
-      "3.50",
-      "3.75",
-      "3.75",
-      "8.50",
-      "8.75",
-      "Đã đối soát",
-    ],
-    [
-      "P-7R1X",
-      "Lê Khánh Linh",
-      "1.50",
-      "2.00",
-      "3.00",
-      "3.50",
-      "2.50",
-      "3.50",
-      "7.00",
-      "9.00",
-      "Cần xử lý",
-    ],
-    [
-      "P-5D6N",
-      "Hoàng Quốc Việt",
-      "1.50",
-      "1.50",
-      "3.25",
-      "3.00",
-      "3.00",
-      "3.00",
-      "7.75",
-      "7.50",
-      "Đã đối soát",
-    ],
-  ];
   return (
     <>
       <Header
@@ -551,9 +645,6 @@ function Finalize({ back }) {
       >
         <Button className="secondary" onClick={back}>
           ← Quay lại kỳ thi
-        </Button>
-        <Button onClick={() => alert("Điểm đã được chốt trong bản demo.")}>
-          Xác nhận chốt điểm
         </Button>
       </Header>
       <main className="content">
@@ -567,46 +658,18 @@ function Finalize({ back }) {
             </p>
           </div>
         </div>
-        <section className="table-box">
-          <div className="section-head">
-            <div>
-              <h2>Bảng điểm theo câu</h2>
-              <p>
-                Hiển thị đồng thời điểm của hai giám khảo vì kỳ thi có cấu hình
-                chấm chéo.
-              </p>
-            </div>
-            <span className="badge">02 giám khảo độc lập</span>
-          </div>
-          <Table
-            headers={[
-              "Số phách",
-              "Thí sinh",
-              "C1 GK1",
-              "C1 GK2",
-              "C2 GK1",
-              "C2 GK2",
-              "C3 GK1",
-              "C3 GK2",
-              "Tổng GK1",
-              "Tổng GK2",
-              "Trạng thái",
-            ]}
-            rows={rows}
-            statusAt={10}
-          />
-        </section>
+        <section className="table-box"><h2>Chưa có dữ liệu tổng hợp</h2><p>Dữ liệu chốt điểm sẽ chỉ hiển thị sau khi API tổng hợp kết quả được triển khai.</p></section>
       </main>
     </>
   );
 }
-function GraderHome({ exam, submissions, open }) {
-  const assignedCount = paperRows(submissions).length;
+function GraderHome({ exams, open, user }) {
+  const assignedCount = exams.reduce((total, exam) => total + Number(exam.submitted ?? 0), 0);
   return (
     <>
       <Header crumb="GIÁM KHẢO · BÀI ĐƯỢC PHÂN CÔNG" title="Kỳ thi cần chấm">
         <span className="user">
-          Lê Hoàng
+          {user?.fullName ?? "Giám khảo"}
           <br />
           <small>Giám khảo</small>
         </span>
@@ -614,35 +677,38 @@ function GraderHome({ exam, submissions, open }) {
       <main className="content">
         <div className="welcome">
           <div>
-            <h2>Chào giám khảo Lê Hoàng</h2>
+            <h2>Chào giám khảo {user?.fullName ?? ""}</h2>
             <p>
-              Bạn có <b>{assignedCount} bài làm</b> được phân công trong kỳ thi này.
+              Bạn có <b>{assignedCount} bài làm</b> được phân công trong {exams.length} kỳ thi.
             </p>
           </div>
           <small>
-            Thời gian thi
+            Kỳ thi được phân công
             <br />
-            <b>{exam.time}</b>
+            <b>{exams.length}</b>
           </small>
         </div>
-        <button className="assigned" onClick={open}>
-          <div>
-            <p className="exam-id">{exam.id}</p>
-            <h2>{exam.name}</h2>
-            <p>{exam.subject} · Kỳ thi lúc {exam.time}</p>
-          </div>
-          <div>
-            <b>{assignedCount.toString().padStart(2, '0')}</b>
-            <span>bài được giao</span>　→
-          </div>
-        </button>
+        {exams.map((exam) => {
+          const count = Number(exam.submitted ?? 0);
+          return <button className="assigned" key={exam.examId} onClick={() => open(exam.examId)}>
+            <div>
+              <p className="exam-id">{exam.id}</p>
+              <h2>{exam.name}</h2>
+              <p>{exam.subject} · Kỳ thi lúc {exam.time}</p>
+            </div>
+            <div>
+              <b>{count.toString().padStart(2, '0')}</b>
+              <span>bài được giao</span>　→
+            </div>
+          </button>;
+        })}
       </main>
     </>
   );
 }
 function PaperList({ exam, submissions, back, grade }) {
   const papers = paperRows(submissions);
-  const completedCount = papers.filter((row) => row[5] === 'Đã chấm').length;
+  const completedCount = papers.filter((row) => row[2] === 'Đã chấm').length;
   return (
     <>
       <Header crumb="GIÁM KHẢO / KỲ THI" title="Bài làm được phân công">
@@ -672,18 +738,15 @@ function PaperList({ exam, submissions, back, grade }) {
           <Table
             headers={[
               "Số phách",
-              "Câu 1 / 2đ",
-              "Câu 2 / 4đ",
-              "Câu 3 / 4đ",
               "Tổng",
               "Trạng thái",
               "",
             ]}
             rows={papers}
-            statusAt={5}
-            action={(r) => (
-              <Button className="link" onClick={grade}>
-                {r[5] === "Đã chấm" ? "Xem lượt chấm" : "Bắt đầu chấm →"}
+            statusAt={2}
+            action={(r, index) => (
+              <Button className="link" onClick={() => grade(submissions[index])}>
+                {r[2] === "Đã chấm" ? "Xem lượt chấm" : "Bắt đầu chấm →"}
               </Button>
             )}
           />
@@ -692,202 +755,92 @@ function PaperList({ exam, submissions, back, grade }) {
     </>
   );
 }
-function Scan() {
-  return (
-    <div className="scan">
-      <div>
-        ‹　<strong>Trang 2 / 4</strong>　›　　−　100%　+
-      </div>
-      <article>
-        <span>PHÁCH: P-9K4M</span>
-        <h3>BÀI THI TỰ LUẬN</h3>
-        <p>
-          <b>Câu 2.</b> Phân tích tác động của chuyển đổi số đến năng lực cạnh
-          tranh của doanh nghiệp Việt Nam.
-        </p>
-        <p>
-          Trong bối cảnh kinh tế số phát triển nhanh, chuyển đổi số không chỉ là
-          ứng dụng công nghệ mà còn là quá trình thay đổi mô hình vận hành của
-          doanh nghiệp...
-        </p>
-        <p>
-          Dữ liệu giúp doanh nghiệp hiểu khách hàng và tự động hóa quy trình, từ
-          đó giảm chi phí vận hành và cải thiện chất lượng dịch vụ.
-        </p>
-        <em>
-          Doanh nghiệp cần đầu tư vào năng lực số, quản trị dữ liệu và đào tạo
-          nhân sự để tạo lợi thế bền vững.
-        </em>
-      </article>
-    </div>
-  );
+function Scan({ pseudonym, url }) {
+  return <div className="scan"><div><strong>PHÁCH: {pseudonym}</strong></div>{url ? <iframe title={`Bài làm ${pseudonym}`} src={url} className="scan-pdf" /> : <article><h3>Không có bản bài làm</h3><p>Không thể lấy URL bản ẩn danh từ máy chủ.</p></article>}</div>;
 }
-function Grading({ back, council = false }) {
-  const [scores, setScores] = useState([1.25, 0.5, 2.5, 1.5]);
-  const [report, setReport] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const total = scores.reduce((a, b) => a + Number(b || 0), 0);
+function RubricPdf({ url }) {
+  return <div className="scan rubric-pdf-document"><div><strong>HƯỚNG DẪN CHẤM</strong></div>{url ? <iframe title="PDF hướng dẫn chấm" src={url} className="scan-pdf" /> : <article><h3>Chưa có rubric PDF</h3><p>Phòng khảo thí cần tải lên và kích hoạt PDF hướng dẫn chấm cho kỳ thi này.</p></article>}</div>;
+}
+function Grading({ back, assignment, onCompleted, actionRef }) {
+  const [attemptId, setAttemptId] = useState(null);
+  const [questions, setQuestions] = useState([]);
+  const [fileUrl, setFileUrl] = useState("");
+  const [rubricUrl, setRubricUrl] = useState("");
+  const [scores, setScores] = useState({});
+  const [status, setStatus] = useState("loading");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const leaves = (items) => items.flatMap((item) => item.children?.length ? leaves(item.children) : [item]);
+  const leafQuestions = leaves(questions);
+  const itemTotal = (item) => item.children?.length ? leaves(item.children).reduce((sum, child) => sum + Number(scores[child.questionId] ?? 0), 0) : Number(scores[item.questionId] ?? 0);
+  useEffect(() => {
+    if (!assignment?.assignmentId) return undefined;
+    const aborter = new AbortController();
+    setStatus("loading"); setError("");
+    gradingApi.startAttempt(assignment.assignmentId, { signal: aborter.signal }).then(async (attempt) => {
+      const [detail, context] = await Promise.all([
+        gradingApi.getAttempt(attempt.attemptId, { signal: aborter.signal }),
+        gradingApi.getAttemptContext(attempt.attemptId, { signal: aborter.signal }),
+      ]);
+      if (aborter.signal.aborted) return;
+      setAttemptId(attempt.attemptId);
+      setQuestions(context.questions ?? []);
+      setFileUrl(context.anonymizedFileAccessUrl ?? "");
+      setRubricUrl(context.rubricPdfAccessUrl ?? "");
+      setScores(Object.fromEntries((detail.scores ?? []).map((item) => [item.questionId, item.score])));
+      setStatus(detail.attempt?.status ?? attempt.status);
+    }).catch((cause) => {
+      if (cause.name !== "AbortError") setError(cause.message || "Không thể tải lượt chấm.");
+    });
+    return () => aborter.abort();
+  }, [assignment?.assignmentId, assignment?.examId]);
+  const total = leafQuestions.reduce((sum, question) => sum + Number(scores[question.questionId] ?? 0), 0);
+  const maximum = leafQuestions.reduce((sum, question) => sum + Number(question.maxScore ?? 0), 0);
+  const save = async (confirm) => {
+    if (!attemptId || status === "CONFIRMED") return;
+    setSaving(true); setError("");
+    try {
+      await gradingApi.saveScores(attemptId, leafQuestions.map((question) => ({
+        questionId: question.questionId,
+        score: scores[question.questionId] === undefined || scores[question.questionId] === "" ? null : Number(scores[question.questionId]),
+        needsReview: false,
+      })));
+      if (confirm) {
+        const result = await gradingApi.confirmAttempt(attemptId);
+        setStatus(result.status);
+        onCompleted?.();
+      }
+    } catch (cause) { setError(cause.message || "Không thể lưu điểm."); }
+    finally { setSaving(false); }
+  };
+  if (actionRef) actionRef.current = { back, saveDraft: () => save(false), complete: () => save(true), disabled: saving || status === "CONFIRMED", completed: status === "CONFIRMED" };
+  if (!assignment) return <main className="content"><p className="empty-state">Chưa chọn bài làm để chấm.</p></main>;
   return (
     <>
-      <Header
-        crumb={council ? "HỘI ĐỒNG / XỬ LÝ BÀI THI" : "GIÁM KHẢO / CHẤM BÀI"}
-        title={`${council ? "Đánh giá & quyết định" : "Chấm bài"} · P-9K4M`}
-      >
-        <Button className="secondary" onClick={back}>
-          ← Quay lại
-        </Button>
-        {!council && (
-          <Button className="danger" onClick={() => setReport(true)}>
-            ⚑ Báo cáo vấn đề
-          </Button>
-        )}
-        <Button onClick={() => setSaved(true)}>
-          {council ? "Chốt điểm bài làm" : "Hoàn thành lượt chấm"}
-        </Button>
-      </Header>
       <main className="content grading">
-        {saved && (
-          <div className="success">
-            ✓{" "}
-            {council
-              ? "Đã lưu điểm chốt của Hội đồng."
-              : "Đã hoàn thành lượt chấm P-9K4M."}
-          </div>
-        )}
-        <div className="grading-grid">
+        {status === "CONFIRMED" && <div className="success">✓ Đã hoàn thành lượt chấm.</div>}
+        {error && <div className="form-error">{error}</div>}
+        <section className="score-entry-panel"><div><h3>Nhập điểm</h3><p>Nhập điểm cho từng câu hoặc ý nhỏ. Nội dung chi tiết nằm trong PDF hướng dẫn chấm.</p></div><strong className="total">{total.toFixed(2)}<small>/{maximum.toFixed(2)}</small></strong><div className="score-entry-list">{leafQuestions.map((question) => <label key={question.questionId}><b>{question.itemCode ?? `Câu ${question.orderNo}`}</b><input aria-label={`Điểm ${question.itemCode ?? question.orderNo}`} type="number" min="0" max={question.maxScore} step=".25" disabled={status === "CONFIRMED"} value={scores[question.questionId] ?? ""} onChange={(event) => setScores((current) => ({ ...current, [question.questionId]: event.target.value }))} /></label>)}</div></section>
+        <div className="grading-documents">
           <section>
             <div className="panel-head">
               <div>
                 <h3>Bài làm đã ẩn danh</h3>
                 <p>Chỉ hiển thị số phách, không hiển thị thông tin thí sinh.</p>
               </div>
-              <Status>Đang chấm</Status>
+              <Status>{status === "CONFIRMED" ? "Đã chấm" : "Đang chấm"}</Status>
             </div>
-            <Scan />
+            <Scan pseudonym={assignment.pseudonym ?? assignment.submissionId} url={fileUrl} />
           </section>
           <section>
             <div className="panel-head">
-              <div>
-                <h3>
-                  {council ? "Kết quả chấm & điểm chốt" : "Hướng dẫn chấm"}
-                </h3>
-                <p>
-                  Ma trận tiêu chí và mức độ đạt được theo rubric của kỳ thi.
-                </p>
-              </div>
-              <strong className="total">
-                {total.toFixed(2)}
-                <small>/10</small>
-              </strong>
+              <div><h3>Hướng dẫn chấm</h3><p>Đối chiếu đáp án và tiêu chí trong PDF rubric.</p></div>
             </div>
-            {council && (
-              <div className="compare">
-                <div>
-                  Giám khảo 1<b>7.00</b>
-                </div>
-                <div>
-                  Giám khảo 2<b>9.00</b>
-                </div>
-                <div>
-                  Chênh lệch<b>2.00</b>
-                </div>
-              </div>
-            )}
-            <div className="rubric-scroll">
-              <table className="rubric-matrix">
-                <thead>
-                  <tr>
-                    <th>Câu</th>
-                    <th>Điểm</th>
-                    <th>Tiêu chí</th>
-                    <th>Thành phần nội dung</th>
-                    <th>Mức 4</th>
-                    <th>Mức 3</th>
-                    <th>Mức 2</th>
-                    <th>Mức 1</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rubric.map((item, i) => (
-                    <tr key={`${item.question}-${item.detail}`}>
-                      <td>
-                        <b>{item.question}</b>
-                        <small>/ {item.points}đ</small>
-                      </td>
-                      <td>
-                        <input
-                          aria-label={`Điểm ${item.detail}`}
-                          type="number"
-                          min="0"
-                          max={item.points}
-                          step=".25"
-                          value={scores[i]}
-                          onChange={(e) =>
-                            setScores(
-                              scores.map((x, k) =>
-                                k === i ? e.target.value : x,
-                              ),
-                            )
-                          }
-                        />
-                        <small>/ {item.points}</small>
-                      </td>
-                      <td>
-                        <b>{item.criterion}</b>
-                      </td>
-                      <td>{item.detail}</td>
-                      {item.scores.map((text, index) => (
-                        <td key={text}>
-                          <b>{["Xuất sắc", "Tốt", "Đạt", "Chưa đạt"][index]}</b>
-                          <span>{text}</span>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <label className="feedback">
-              {council ? "Căn cứ quyết định điểm chốt *" : "Nhận xét chấm"}
-              <textarea
-                defaultValue={
-                  council
-                    ? "Đối chiếu bài làm và rubric, Hội đồng thống nhất điều chỉnh điểm câu 3."
-                    : "Lập luận rõ ràng; cần liên hệ thêm ví dụ thực tế ở câu 3."
-                }
-              />
-            </label>
-            <p className="protect">
-              ◉{" "}
-              {council
-                ? "Điểm chốt sẽ được ghi nhận là kết quả cuối cùng."
-                : "Điểm và nhận xét của giám khảo khác được ẩn đến khi bạn hoàn thành."}
-            </p>
+            <RubricPdf url={rubricUrl} />
           </section>
         </div>
+        {!questions.length && !error && <p className="empty-state">Đang tải cấu trúc câu hỏi của kỳ thi…</p>}<p className="protect">◉ Điểm của giám khảo khác được ẩn đến khi bạn hoàn thành.</p>
       </main>
-      {report && (
-        <Modal title="Báo cáo vấn đề" close={() => setReport(false)}>
-          <div className="report">
-            <p>
-              Gửi báo cáo đến Phòng khảo thí và Hội đồng chấm thi để được xử lý.
-            </p>
-            <label>
-              Nội dung vấn đề *
-              <textarea
-                autoFocus
-                placeholder="Mô tả vấn đề phát hiện trong bài làm..."
-              />
-            </label>
-            <div className="actions">
-              <Button className="secondary" onClick={() => setReport(false)}>
-                Hủy
-              </Button>
-              <Button onClick={() => setReport(false)}>Báo cáo vấn đề</Button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </>
   );
 }
@@ -978,6 +931,9 @@ function CouncilExam({ exam, reviews, back, grade }) {
 export default function AppView() {
   const workspace = useExamWorkspace();
   const [creatingTemplate, setCreatingTemplate] = useState(false);
+  const [gradingAssignment, setGradingAssignment] = useState(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const gradingActionRef = useRef({});
   const {
     authToken, authReady, role, page, creating, configuring, selectedExamId, exams, selectedExam,
     submissions, reviews, templates, apiError, loading, revision, user,
@@ -1007,14 +963,14 @@ export default function AppView() {
       />
     ) : role === "grader" ? (
       <GraderPage page={page}
-        home={<GraderHome exam={selectedExam} submissions={submissions} open={() => setPage("papers")} />}
+        home={<GraderHome exams={exams} user={user} open={(examId) => openExam(examId, "papers")} />}
         papers={<PaperList
           exam={selectedExam}
           submissions={submissions}
           back={() => setPage("home")}
-          grade={() => setPage("grade")}
+          grade={(assignment) => { setGradingAssignment(assignment); setPage("grade"); }}
         />}
-        grading={<Grading back={() => setPage("papers")} />}
+        grading={<Grading assignment={gradingAssignment} back={() => setPage("papers")} onCompleted={refreshExam} actionRef={gradingActionRef} />}
       />
     ) : (
       <CouncilPage page={page}
@@ -1025,14 +981,17 @@ export default function AppView() {
         back={() => setPage("home")}
         grade={() => setPage("grade")}
         />}
-        grading={<Grading council back={() => setPage("exam")} />}
+        grading={<Grading back={() => setPage("exam")} actionRef={gradingActionRef} />}
       />
     );
   if (!authReady) return <div className="api-state">Đang xác thực phiên đăng nhập…</div>;
   if (!authToken || !role) return <Login onLogin={login} onRegister={registerGrader} />;
   return (
-    <div className="app">
+    <div className={`app ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <aside>
+        <button className="sidebar-toggle" onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} title={sidebarCollapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}>
+          {sidebarCollapsed ? "›" : "‹"}
+        </button>
         <div className="brand">
           <b>EG</b>
           <div>
@@ -1042,6 +1001,7 @@ export default function AppView() {
         </div>
         <p className="side-label">KHÔNG GIAN LÀM VIỆC</p>
         <nav>{role === "office" ? <><button className={page === "templates" ? "" : "active"} onClick={() => setPage("home")}>▦　Kỳ thi</button><button className={page === "templates" ? "active" : ""} onClick={() => setPage("templates")}>▤　Quản lý mẫu giấy thi</button></> : <button className="active">{accessTypes[role].icon}　{accessTypes[role].title}</button>}</nav>
+        {role === "grader" && page === "grade" && <div className="grading-sidebar-actions"><b>THAO TÁC CHẤM</b><button onClick={() => gradingActionRef.current.back?.()}>← Quay lại danh sách</button><button onClick={() => gradingActionRef.current.saveDraft?.()} disabled={gradingActionRef.current.disabled}>▣ Lưu nháp</button><button className="complete" onClick={() => gradingActionRef.current.complete?.()} disabled={gradingActionRef.current.disabled}>{gradingActionRef.current.completed ? "✓ Đã hoàn thành" : "✓ Hoàn thành lượt chấm"}</button><button className="report" onClick={() => window.alert("Báo cáo vấn đề sẽ được chuyển tới Hội đồng chấm sau khi có API tiếp nhận báo cáo.")}>⚑ Báo cáo vấn đề</button></div>}
         <div className="help">
           ?{" "}
           <span>

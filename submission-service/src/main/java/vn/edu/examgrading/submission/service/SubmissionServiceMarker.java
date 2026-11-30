@@ -99,4 +99,9 @@ public interface SubmissionServiceMarker {
      */
     Map<String, Object> retry(UUID submissionId, String step, Boolean force,
             UUID reviewId, UUID templateId, String authorization);
+    Map<String, Object> retryValidation(UUID submissionId, boolean forceTemplateSize, boolean recoverStalled);
+
+    default Map<String, Object> retryValidation(UUID submissionId, boolean forceTemplateSize) {
+        return retryValidation(submissionId, forceTemplateSize, false);
+    }
 }

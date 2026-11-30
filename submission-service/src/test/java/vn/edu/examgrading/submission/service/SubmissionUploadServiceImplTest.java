@@ -30,6 +30,7 @@ import vn.edu.examgrading.submission.dto.SubmissionIdentity;
 import vn.edu.examgrading.submission.dto.SubmissionPageResponse;
 import vn.edu.examgrading.submission.dto.UpdatePseudonymRequest;
 import vn.edu.examgrading.submission.messaging.ValidationWorker;
+import vn.edu.examgrading.submission.messaging.SubmissionOutbox;
 import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
@@ -87,6 +88,9 @@ class SubmissionUploadServiceImplTest {
     private org.springframework.amqp.rabbit.core.RabbitTemplate rabbitTemplate;
 
     @Mock
+    private SubmissionOutbox outbox;
+
+    @Mock
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     private ObjectStorageGateway gateway;
@@ -119,6 +123,7 @@ class SubmissionUploadServiceImplTest {
             submissionRepo, templateRepo, eventRepo, examFileRepo, processingJobRepo,
             fileReplacementRepo, gateway, props, clock, identityClient, resultClient,
             gradingClient, rabbitTemplate, jdbcTemplate, 10);
+            gateway, props, clock, identityClient, rabbitTemplate, outbox, jdbcTemplate, 10);
     }
 
     @Test
@@ -597,16 +602,11 @@ class SubmissionUploadServiceImplTest {
         assertEquals("UPLOADED", response.status());
         verify(processingJobRepo).insertQueued(any(UUID.class), eq(submissionId), eq("VALIDATE"), eq(1), eq(templateId));
         // §8: message must carry the full schema — no pseudonym/candidateId.
-        verify(rabbitTemplate).convertAndSend(eq("submission.processing"), eq("validate"),
-            argThat((Object msg) -> msg instanceof ValidationWorker.ValidateJobMessage m
-                && m.schemaVersion() == ValidationWorker.ValidateJobMessage.SCHEMA_VERSION
-                && m.submissionId().equals(submissionId)
-                && m.examId().equals(examId)
-                && m.templateId().equals(templateId)
-                && m.fileVersion() == 1
-                && !m.force()
-                && m.attempt() == 0
-                && m.correlationId() != null));
+        verify(outbox).enqueueValidate(
+            argThat((ValidationWorker.ValidateJobMessage m) -> m.schemaVersion() == ValidationWorker.ValidateJobMessage.SCHEMA_VERSION
+                && m.submissionId().equals(submissionId) && m.examId().equals(examId)
+                && m.templateId().equals(templateId) && m.fileVersion() == 1
+                && !m.force() && m.attempt() == 0 && m.correlationId() != null));
         verify(eventRepo).append(submissionId, SubmissionStatus.UPLOADED, 0);
     }
 
@@ -621,7 +621,7 @@ class SubmissionUploadServiceImplTest {
         CompleteSubmissionResponse response = service.complete(submissionId);
 
         assertEquals("UPLOADED", response.status());
-        verifyNoInteractions(rabbitTemplate);
+        verifyNoInteractions(outbox);
         verify(processingJobRepo, never()).insertQueued(any(), any(), any(), anyInt(), any());
     }
 
@@ -1274,5 +1274,46 @@ class SubmissionUploadServiceImplTest {
             () -> service.fileAccess(submission.submissionId(), "OTHER", null)).getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
             () -> service.fileAccess(submission.submissionId(), "ORIGINAL", 0)).getStatusCode());
+    }
+    @Test
+    void retryValidation_requeuesFailedSubmissionWithTemplateOverride() {
+        UUID submissionId = UUID.randomUUID();
+        String objectKey = "original/retry.pdf";
+        Submission submission = new Submission(submissionId, examId, templateId, SubmissionStatus.REVIEW_REQUIRED,
+            2, 0, null, 100L, 100L, null, objectKey, "TEMPLATE_SIZE_MISMATCH", 0, Instant.now());
+        when(submissionRepo.findById(submissionId)).thenReturn(Optional.of(submission));
+        when(submissionRepo.transition(submissionId, SubmissionStatus.REVIEW_REQUIRED,
+            SubmissionStatus.VALIDATING, 50)).thenReturn(1);
+        gateway.put(objectKey, new byte[100], "application/pdf");
+
+        Map<String, Object> result = service.retryValidation(submissionId, true);
+
+        assertEquals("VALIDATING", result.get("status"));
+        assertEquals(true, result.get("forceTemplateSize"));
+        verify(submissionRepo).clearFailureCode(submissionId);
+        verify(eventRepo).append(submissionId, SubmissionStatus.VALIDATING, 50);
+        verify(processingJobRepo).insertQueued(any(UUID.class), eq(submissionId), eq("VALIDATE"), eq(2), eq(templateId));
+        verify(outbox).enqueueValidate(
+            argThat((ValidationWorker.ValidateJobMessage job) -> job.force() && job.submissionId().equals(submissionId)));
+    }
+
+    @Test
+    void retryValidation_forceRecoversProcessingJobStuckInValidating() {
+        UUID submissionId = UUID.randomUUID();
+        UUID jobId = UUID.randomUUID();
+        Submission submission = new Submission(submissionId, examId, templateId, SubmissionStatus.VALIDATING,
+            1, 50, null, 100L, 100L, null, "original/stuck.pdf", null, 0, Instant.now());
+        when(submissionRepo.findById(submissionId)).thenReturn(Optional.of(submission));
+        when(processingJobRepo.findJobBySubmissionAndStep(submissionId, "VALIDATE")).thenReturn(Optional.of(
+            new ProcessingJobRepository.JobInfo(jobId, submissionId, "VALIDATE", "PROCESSING", 2,
+                null, null, null, 1, false, false, templateId)));
+
+        Map<String, Object> result = service.retryValidation(submissionId, false, true);
+
+        assertEquals(true, result.get("recovered"));
+        verify(outbox).enqueueValidate(argThat((ValidationWorker.ValidateJobMessage message) ->
+            message.jobId().equals(jobId) && message.submissionId().equals(submissionId)));
+        verify(processingJobRepo).updateJobStatus(jobId, "QUEUED", 2);
+        verify(submissionRepo, never()).transition(any(), any(), any(), anyInt());
     }
 }

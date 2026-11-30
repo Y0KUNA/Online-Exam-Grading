@@ -25,10 +25,11 @@ public class GatewaySecurityConfig {
             .authorizeExchange(exchanges -> exchanges
                 .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .pathMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register/grader").permitAll()
-                .pathMatchers(HttpMethod.POST, "/storage/original", "/storage/anonymized").permitAll()
-                .pathMatchers("/.well-known/jwks.json", "/storage/original", "/storage/original/**", "/storage/anonymized", "/storage/anonymized/**", "/actuator/health", "/actuator/info").permitAll()
+                .pathMatchers(HttpMethod.POST, "/storage/original", "/storage/anonymized", "/storage/rubrics").permitAll()
+                .pathMatchers("/.well-known/jwks.json", "/storage/original", "/storage/original/**", "/storage/anonymized", "/storage/anonymized/**", "/storage/rubrics", "/storage/rubrics/**", "/actuator/health", "/actuator/info").permitAll()
                 .pathMatchers(HttpMethod.GET, "/api/v1/reviews/**").hasAnyRole("EXAM_OFFICE", "COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/grading/**").hasRole("GRADER")
+                .pathMatchers(HttpMethod.POST, "/api/v1/grading/**").hasRole("GRADER")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/results/**").hasRole("EXAM_OFFICE")
                 .pathMatchers("/api/v1/exams/*/candidates/**").hasRole("EXAM_OFFICE")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions", "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
@@ -38,6 +39,8 @@ public class GatewaySecurityConfig {
                 .pathMatchers(HttpMethod.POST, "/api/v1/exams/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
                 .pathMatchers(HttpMethod.PUT, "/api/v1/exams/**", "/api/v1/grading/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
                 .pathMatchers(HttpMethod.DELETE, "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
+                .pathMatchers(HttpMethod.PUT, "/api/v1/grading/**").hasRole("GRADER")
+                .pathMatchers(HttpMethod.PUT, "/api/v1/exams/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
                 .anyExchange().authenticated())
             .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(new ReactiveJwtAuthenticationConverterAdapter(converter)))).build();
     }

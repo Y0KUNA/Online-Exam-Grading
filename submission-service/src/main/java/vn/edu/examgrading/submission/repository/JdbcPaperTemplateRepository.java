@@ -1,9 +1,12 @@
 package vn.edu.examgrading.submission.repository;
 
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import vn.edu.examgrading.submission.repository.PaperTemplateRepository.CropRegion;
+import vn.edu.examgrading.submission.repository.PaperTemplateRepository.RedactionRegion;
 
 /**
  * JDBC-backed implementation of {@link PaperTemplateRepository} (TICKET 03).
@@ -55,16 +58,41 @@ public class JdbcPaperTemplateRepository implements PaperTemplateRepository {
             com.fasterxml.jackson.databind.JsonNode root = OBJECT_MAPPER.readTree(maskJson);
             com.fasterxml.jackson.databind.JsonNode mask = root.path("mask");
             com.fasterxml.jackson.databind.JsonNode print = root.path("print");
-            Region maskRegion = new Region(
+            Region maskRegion = mask.isObject() ? new Region(
                 mask.path("x").asDouble(), mask.path("y").asDouble(),
-                mask.path("width").asDouble(), mask.path("height").asDouble());
-            Region printRegion = new Region(
+                mask.path("width").asDouble(), mask.path("height").asDouble()) : null;
+            Region printRegion = print.isObject() ? new Region(
                 print.path("x").asDouble(), print.path("y").asDouble(),
-                print.path("width").asDouble(), print.path("height").asDouble());
+                print.path("width").asDouble(), print.path("height").asDouble()) : null;
             String fontName = print.path("fontName").asText("Helvetica");
             double fontSize = print.path("fontSize").asDouble(12.0);
             String align = print.path("align").asText("CENTER");
-            return new MaskRegions(maskRegion, printRegion, fontName, fontSize, align);
+            int maskPage = root.path("maskPage").asInt(1);
+            int templatePageCount = root.path("templatePageCount").asInt(1);
+            List<CropRegion> cropRegions = new java.util.ArrayList<>();
+            for (com.fasterxml.jackson.databind.JsonNode crop : root.path("crops")) {
+                cropRegions.add(new CropRegion(
+                    crop.path("page").asInt(), crop.path("order").asInt(),
+                    new Region(crop.path("x").asDouble(), crop.path("y").asDouble(),
+                        crop.path("width").asDouble(), crop.path("height").asDouble())));
+            }
+            List<PaperTemplateRepository.CutRegion> cutRegions = new java.util.ArrayList<>();
+            for (com.fasterxml.jackson.databind.JsonNode cut : root.path("cuts")) {
+                cutRegions.add(new PaperTemplateRepository.CutRegion(cut.path("page").asInt(),
+                    new Region(cut.path("x").asDouble(), cut.path("y").asDouble(),
+                        cut.path("width").asDouble(), cut.path("height").asDouble())));
+            }
+            if (cutRegions.isEmpty()) {
+                cutRegions.add(new PaperTemplateRepository.CutRegion(maskPage, maskRegion));
+            }
+            List<RedactionRegion> redactionRegions = new java.util.ArrayList<>();
+            for (com.fasterxml.jackson.databind.JsonNode redaction : root.path("redactions")) {
+                redactionRegions.add(new RedactionRegion(redaction.path("page").asInt(),
+                    new Region(redaction.path("x").asDouble(), redaction.path("y").asDouble(),
+                        redaction.path("width").asDouble(), redaction.path("height").asDouble())));
+            }
+            return new MaskRegions(maskRegion, printRegion, fontName, fontSize, align, maskPage, templatePageCount,
+                List.copyOf(cropRegions), List.copyOf(cutRegions), List.copyOf(redactionRegions));
         } catch (Exception e) {
             throw new IllegalStateException("Invalid mask jsonb for template", e);
         }

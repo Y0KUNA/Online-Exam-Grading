@@ -19,17 +19,7 @@ import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository.StaleJob;
 import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
 
-/**
- * Processing-job reconciler (Ticket 07 task 3, spec §8): every 5 minutes,
- * republish QUEUED jobs untouched for {@code app.jobs.reconcile-stale-minutes}
- * (default 10) whose scheduled retry time has passed — covers messages lost
- * between the DB commit and the broker (or a broker outage). Both VALIDATE and
- * ANONYMIZE steps are rebuilt from the job row + submission, never trusting a
- * stale payload: the pseudonym is re-fetched through Identity's deterministic
- * idempotency key, exactly as ValidationWorker does. Workers stay idempotent
- * on jobId, so duplicate deliveries are safe; terminal submissions
- * (FAILED/FINALIZED) are skipped to avoid noise.
- */
+
 @Component
 public class ProcessingJobReconciler {
 

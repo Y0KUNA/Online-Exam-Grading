@@ -16,16 +16,7 @@ import vn.edu.examgrading.submission.storage.ObjectStorageGateway.ObjectInfo;
 import vn.edu.examgrading.submission.storage.StorageUnavailableException;
 import vn.edu.examgrading.submission.storage.config.StorageProperties;
 
-/**
- * Orphan object sweeper (Ticket 07 task 2, spec §9 ops): hourly, lists the
- * {@code original} bucket and deletes objects older than the grace period that
- * no {@code exam_file} row references. Two extra guards keep live uploads safe:
- * objects younger than {@code app.jobs.orphan-grace-minutes} (default 60) are
- * never touched, and keys still referenced by an UPLOADING submission are kept
- * (an in-flight or about-to-complete upload has no exam_file row yet).
- * Everything else — abandoned uploads (FAILED), FILE_TOO_LARGE leftovers,
- * foreign writes — is deleted. Per-object failures are isolated.
- */
+
 @Component
 public class OrphanObjectCleanupJob {
 

@@ -122,8 +122,7 @@ class SubmissionUploadServiceImplTest {
         service = new SubmissionUploadServiceImpl(
             submissionRepo, templateRepo, eventRepo, examFileRepo, processingJobRepo,
             fileReplacementRepo, gateway, props, clock, identityClient, resultClient,
-            gradingClient, rabbitTemplate, jdbcTemplate, 10);
-            gateway, props, clock, identityClient, rabbitTemplate, outbox, jdbcTemplate, 10);
+            gradingClient, rabbitTemplate, outbox, jdbcTemplate, 10);
     }
 
     @Test

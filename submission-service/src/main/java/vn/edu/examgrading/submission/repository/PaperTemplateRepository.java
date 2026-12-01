@@ -35,14 +35,14 @@ public interface PaperTemplateRepository {
                        List<CutRegion> cutRegions, List<RedactionRegion> redactionRegions) {
         /** Compatibility constructor for templates created before crop layouts existed. */
         public MaskRegions(Region mask, Region print, String fontName, double fontSize, String align) {
-            this(mask, print, fontName, fontSize, align, 1, 1, List.of(), List.of(new CutRegion(1, mask)), List.of());
+            this(mask, print, fontName, fontSize, align, 1, 1, List.of(), List.of(), List.of());
         }
 
         public MaskRegions(Region mask, Region print, String fontName, double fontSize, String align,
                            int maskPage, List<CropRegion> cropRegions) {
             this(mask, print, fontName, fontSize, align, maskPage,
                 cropRegions.stream().mapToInt(CropRegion::templatePage).max().orElse(1), cropRegions,
-                List.of(new CutRegion(maskPage, mask)), List.of());
+                List.of(), List.of());
         }
     }
 }

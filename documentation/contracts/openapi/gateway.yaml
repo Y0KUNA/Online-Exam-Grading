@@ -180,6 +180,125 @@ paths:
       responses:
         '200': { description: Review list }
         '403': { description: Role is not permitted }
+  /api/v1/reviews/{reviewId}:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      summary: Review detail with grading attempts (EXAM_OFFICE/COUNCIL)
+      responses:
+        '200': { description: Review projection + allowedDecisions }
+        '403': { description: Role is not permitted }
+        '404': { description: REVIEW_NOT_FOUND }
+  /api/v1/reviews/{reviewId}/decision:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Council decision per §3.2 matrix (COUNCIL)
+      responses:
+        '200': { description: Decision recorded, review RESOLVED or ACTION_AUTHORIZED }
+        '202': { description: 'Decision kept; status sync PENDING (idempotent retry)' }
+        '403': { description: Role is not COUNCIL }
+        '404': { description: REVIEW_NOT_FOUND }
+        '409': { description: REVIEW_ALREADY_DECIDED }
+        '422': { description: 'REASON_REQUIRED / DECISION_NOT_ALLOWED / SCORE_OUT_OF_RANGE' }
+  /api/v1/reviews/{reviewId}/council-decision:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Legacy council decision — always SET_FINAL_SCORE (COUNCIL)
+      responses:
+        '200': { description: As /decision }
+        '202': { description: As /decision }
+        '403': { description: Role is not COUNCIL }
+        '404': { description: REVIEW_NOT_FOUND }
+        '409': { description: REVIEW_ALREADY_DECIDED }
+        '422': { description: 'REASON_REQUIRED / SCORE_OUT_OF_RANGE' }
+  /api/v1/reviews/{reviewId}/withdraw:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Withdraw a remark review (EXAM_OFFICE, T23)
+      responses:
+        '200': { description: Review RESOLVED(WITHDRAWN), submission back to previous_status }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: REVIEW_NOT_FOUND }
+        '409': { description: 'REVIEW_ALREADY_DECIDED / INVALID_STATE' }
+        '422': { description: DECISION_NOT_ALLOWED }
+  /api/v1/submissions/{submissionId}/remark:
+    parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Open a remark review (EXAM_OFFICE, §9.5)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '201': { description: REMARK review OPEN, submission → REVIEW_REQUIRED }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: Submission not found }
+        '409': { description: 'INVALID_STATE / REVIEW_ALREADY_OPEN / REMARK_WINDOW_CLOSED / PURGED_DATA_UNAVAILABLE' }
+        '422': { description: REASON_REQUIRED }
+  /api/v1/submissions/{submissionId}/finalize:
+    parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Finalize result (EXAM_OFFICE, §9.2/T20)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean, enum: [true] }
+      responses:
+        '200': { description: '{resultId,finalScore,decisionSource,status:"FINALIZED",finalizedAt,retentionDeadline}' }
+        '202': { description: '{resultId,...,statusSync:"PENDING"}' }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: Submission not found }
+        '409': { description: 'OPEN_REVIEW / INSUFFICIENT_GRADING / INVALID_STATE' }
+        '422': { description: 'CONFIRM_REQUIRED / SCORE_OUT_OF_RANGE' }
+  /api/v1/submissions/{submissionId}/reviews:
+    parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Grader flag on an assigned submission (GRADER, T14)
+      description: 'reasonType must be GRADER_FLAG; unassigned grader → 403 RESOURCE_FORBIDDEN; open review merges note → 200 {merged:true}.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reasonType, reason]
+              properties:
+                reasonType: { type: string, enum: [GRADER_FLAG] }
+                reason: { type: string }
+      responses:
+        '200': { description: '{merged:true} — note merged into open review' }
+        '201': { description: '{reviewId,status:"OPEN"}' }
+        '202': { description: '{reviewId,status:"OPEN",statusSync:"PENDING"}' }
+        '403': { description: Role not permitted or RESOURCE_FORBIDDEN }
+        '404': { description: Submission not found }
+        '409': { description: INVALID_STATE }
+        '422': { description: 'REASON_REQUIRED / UNSUPPORTED_REASON_TYPE' }
+  /api/v1/submissions/{submissionId}/assignments:
+    parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Assign graders to a submission (EXAM_OFFICE → exam-grading)
+      responses:
+        '200': { description: Assignment created }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: Submission not found }
+        '409': { description: 'NOT_READY_FOR_GRADING / REVIEW_SUBMISSION_MISMATCH / ATTEMPTS_EXIST' }
+  /api/v1/exams/{examId}/results:
+    parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      summary: Finalized results with identity snapshot (EXAM_OFFICE)
+      description: 'Items carry candidateNumber/candidateName/className/examName/subject snapshot + pseudonym (pre-purge) + reviewStatus.'
+      responses:
+        '200': { description: '{items:[...]}' }
+        '403': { description: Role is not EXAM_OFFICE }
   /api/v1/exams/{examId}/results/export:
     parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
     get:

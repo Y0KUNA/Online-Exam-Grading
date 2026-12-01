@@ -1,9 +1,14 @@
 package vn.edu.examgrading.submission.controller;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.Duration;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -51,6 +56,63 @@ public class InternalSubmissionController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,"NOT_FOUND");
         }
     }
+    /**
+     * §12 reconcile feed: {@code GET /internal/v1/submissions?status=&updatedBefore=&cursor=&limit=}
+     * — keyset-paginated scan ordered by {@code (updated_at, submission_id)} so the
+     * Result {@code reconcile-grading} job can page through candidates without
+     * OFFSET scans. {@code nextCursor} is opaque (base64 {@code instant|uuid});
+     * empty string means no more pages.
+     */
+    @GetMapping
+    public Map<String,Object> list(@RequestParam(required = false) String status,
+        @RequestParam(required = false) String updatedBefore,
+        @RequestParam(required = false) String cursor,
+        @RequestParam(defaultValue = "100") int limit,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, READ_CALLERS);
+        int lim = Math.min(Math.max(limit, 1), 500);
+        StringBuilder sql = new StringBuilder("""
+            select submission_id as "submissionId", exam_id as "examId", status, version,
+                   updated_at as "updatedAt"
+            from submission where 1=1""");
+        List<Object> params = new ArrayList<>();
+        if (status != null && !status.isBlank()) {
+            sql.append(" and status=?");
+            params.add(status);
+        }
+        if (updatedBefore != null && !updatedBefore.isBlank()) {
+            sql.append(" and updated_at < ?");
+            params.add(Timestamp.from(Instant.parse(updatedBefore)));
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8)
+                .split("\\|", 2);
+            Instant curTs = Instant.parse(parts[0]);
+            UUID curId = UUID.fromString(parts[1]);
+            sql.append(" and (updated_at > ? or (updated_at = ? and submission_id > ?))");
+            params.add(Timestamp.from(curTs));
+            params.add(Timestamp.from(curTs));
+            params.add(curId);
+        }
+        sql.append(" order by updated_at, submission_id limit ?");
+        params.add(lim + 1);
+        List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), params.toArray());
+        String nextCursor = "";
+        if (rows.size() > lim) {
+            rows = new ArrayList<>(rows.subList(0, lim));
+            Map<String, Object> last = rows.get(rows.size() - 1);
+            Instant lastTs = last.get("updatedAt") instanceof Timestamp t
+                ? t.toInstant() : Instant.parse(String.valueOf(last.get("updatedAt")));
+            nextCursor = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                (lastTs + "|" + last.get("submissionId")).getBytes(StandardCharsets.UTF_8));
+        }
+        Map<String, Object> res = new HashMap<>();
+        res.put("items", rows);
+        res.put("nextCursor", nextCursor);
+        return res;
+    }
+
     @PostMapping("/{submissionId}/status")
     public Map<String,Object> change(@PathVariable UUID submissionId, @RequestBody Map<String,Object> body,
         @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,

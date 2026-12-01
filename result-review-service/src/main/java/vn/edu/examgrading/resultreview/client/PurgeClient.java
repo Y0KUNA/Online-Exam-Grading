@@ -1,11 +1,16 @@
 package vn.edu.examgrading.resultreview.client;
 
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -64,6 +69,15 @@ public class PurgeClient {
      * replays 200 when already at the destination.
      */
     public void resumeGrading(UUID submissionId) {
+        changeStatus(submissionId, "READY_FOR_GRADING", "REVIEW_REQUIRED", 100, null);
+    }
+
+    /**
+     * Signed {@code POST /internal/v1/submissions/{id}/status}. The endpoint is
+     * idempotent (replay at destination → 200) and honors expectedStatus.
+     */
+    public void changeStatus(UUID submissionId, String newStatus, String expectedStatus,
+            int progress, String reasonCode) {
         String url = submissionBaseUrl + "/internal/v1/submissions/" + submissionId + "/status";
         SignedServiceRequest signed = ServiceRequestSigner.sign(
             secret, CALLER, UUID.randomUUID(), Instant.now());
@@ -73,11 +87,169 @@ public class PurgeClient {
         headers.set("X-Service-Timestamp", signed.timestamp().toString());
         headers.set("X-Service-Signature", signed.signature());
         headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
-        restTemplate.postForEntity(URI.create(url),
-            new HttpEntity<>(java.util.Map.of(
-                "newStatus", "READY_FOR_GRADING",
-                "expectedStatus", "REVIEW_REQUIRED",
-                "progress", 100), headers), String.class);
+        java.util.Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("newStatus", newStatus);
+        payload.put("progress", progress);
+        if (expectedStatus != null) payload.put("expectedStatus", expectedStatus);
+        if (reasonCode != null) payload.put("reasonCode", reasonCode);
+        restTemplate.postForEntity(URI.create(url), new HttpEntity<>(payload, headers), String.class);
+    }
+
+    /**
+     * §9.5 remark gate: {@code GET /internal/v1/submissions/{id}} — returns
+     * {@code {submissionId, examId, status, version}}; 404 propagates as
+     * {@link HttpClientErrorException.NotFound}.
+     */
+    public Map<String, Object> submissionDetail(UUID submissionId) {
+        String url = submissionBaseUrl + "/internal/v1/submissions/" + submissionId;
+        SignedServiceRequest signed = ServiceRequestSigner.sign(
+            secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", signed.caller());
+        headers.set("X-Service-Request-Id", signed.requestId().toString());
+        headers.set("X-Service-Timestamp", signed.timestamp().toString());
+        headers.set("X-Service-Signature", signed.signature());
+        ResponseEntity<Map<String, Object>> res = restTemplate.exchange(URI.create(url),
+            HttpMethod.GET, new HttpEntity<>(headers),
+            new ParameterizedTypeReference<Map<String, Object>>() { });
+        return res.getBody() == null ? Map.of() : res.getBody();
+    }
+
+    /**
+     * §12 reconcile feed: {@code GET /internal/v1/submissions?status=&updatedBefore=&cursor=&limit=}
+     * Returns {@code {items, nextCursor}} — {@code nextCursor} empty means done.
+     */
+    public Map<String, Object> listSubmissions(String status, Instant updatedBefore,
+            String cursor, int limit) {
+        StringBuilder url = new StringBuilder(submissionBaseUrl + "/internal/v1/submissions?status=")
+            .append(URLEncoder.encode(status, StandardCharsets.UTF_8));
+        if (updatedBefore != null) {
+            url.append("&updatedBefore=").append(URLEncoder.encode(updatedBefore.toString(), StandardCharsets.UTF_8));
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            url.append("&cursor=").append(URLEncoder.encode(cursor, StandardCharsets.UTF_8));
+        }
+        url.append("&limit=").append(limit);
+        SignedServiceRequest signed = ServiceRequestSigner.sign(
+            secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", signed.caller());
+        headers.set("X-Service-Request-Id", signed.requestId().toString());
+        headers.set("X-Service-Timestamp", signed.timestamp().toString());
+        headers.set("X-Service-Signature", signed.signature());
+        ResponseEntity<Map<String, Object>> res = restTemplate.exchange(URI.create(url.toString()),
+            HttpMethod.GET, new HttpEntity<>(headers),
+            new ParameterizedTypeReference<Map<String, Object>>() { });
+        return res.getBody() == null ? Map.of("items", List.of(), "nextCursor", "")
+            : res.getBody();
+    }
+
+    /**
+     * §4.1/§4.2: presigned GET (5 min) for the submission's current ANONYMIZED
+     * file, used by review detail. Returns {@code {url, expiresAt}} or null when
+     * the file is not ready (409 FILE_NOT_READY) or absent (404).
+     */
+    public Map<String, Object> anonymizedFileAccess(UUID submissionId) {
+        String url = submissionBaseUrl + "/internal/v1/submissions/" + submissionId + "/files/ANONYMIZED/access";
+        SignedServiceRequest signed = ServiceRequestSigner.sign(
+            secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", signed.caller());
+        headers.set("X-Service-Request-Id", signed.requestId().toString());
+        headers.set("X-Service-Timestamp", signed.timestamp().toString());
+        headers.set("X-Service-Signature", signed.signature());
+        headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        try {
+            ResponseEntity<Map<String, Object>> res = restTemplate.exchange(URI.create(url),
+                HttpMethod.POST, new HttpEntity<>(headers),
+                new ParameterizedTypeReference<Map<String, Object>>() { });
+            return res.getBody();
+        } catch (HttpClientErrorException e) {
+            if (e.getStatusCode().value() == 404 || e.getStatusCode().value() == 409) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * T20 sync fallback: {@code POST /internal/v1/submissions/{id}/finalize}.
+     * Idempotent — replay on an already-FINALIZED submission returns 200.
+     */
+    public void finalizeSubmission(UUID submissionId, Instant finalizedAt) {
+        String url = submissionBaseUrl + "/internal/v1/submissions/" + submissionId + "/finalize";
+        SignedServiceRequest signed = ServiceRequestSigner.sign(
+            secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", signed.caller());
+        headers.set("X-Service-Request-Id", signed.requestId().toString());
+        headers.set("X-Service-Timestamp", signed.timestamp().toString());
+        headers.set("X-Service-Signature", signed.signature());
+        headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        java.util.Map<String, Object> payload = new java.util.HashMap<>();
+        if (finalizedAt != null) payload.put("finalizedAt", finalizedAt.toString());
+        restTemplate.postForEntity(URI.create(url), new HttpEntity<>(payload, headers), String.class);
+    }
+
+    /**
+     * §9.2 finalize snapshot: {@code GET /internal/v1/submissions/{id}/identity}}
+     * → {@code {candidateId,candidateNumber,fullName,className,pseudonym}}.
+     * 404 propagates as {@link HttpClientErrorException.NotFound}.
+     */
+    public Map<String, Object> submissionIdentity(UUID submissionId) {
+        String url = identityBaseUrl + "/internal/v1/submissions/" + submissionId + "/identity";
+        SignedServiceRequest signed = ServiceRequestSigner.sign(
+            secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", signed.caller());
+        headers.set("X-Service-Request-Id", signed.requestId().toString());
+        headers.set("X-Service-Timestamp", signed.timestamp().toString());
+        headers.set("X-Service-Signature", signed.signature());
+        ResponseEntity<Map<String, Object>> res = restTemplate.exchange(URI.create(url),
+            HttpMethod.GET, new HttpEntity<>(headers),
+            new ParameterizedTypeReference<Map<String, Object>>() { });
+        return res.getBody() == null ? Map.of() : res.getBody();
+    }
+
+    /**
+     * §9.4/§9.5.6 results join: {@code POST /internal/v1/pseudonyms/lookup}
+     * → {@code {items:[{submissionId,pseudonym}]}}. Trả về map submissionId→phách;
+     * rỗng khi Identity lỗi (results vẫn trả snapshot lõi).
+     */
+    public Map<UUID, String> pseudonymLookup(java.util.Collection<UUID> submissionIds) {
+        Map<UUID, String> out = new java.util.HashMap<>();
+        if (submissionIds == null || submissionIds.isEmpty()) return out;
+        String url = identityBaseUrl + "/internal/v1/pseudonyms/lookup";
+        SignedServiceRequest signed = ServiceRequestSigner.sign(
+            secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", signed.caller());
+        headers.set("X-Service-Request-Id", signed.requestId().toString());
+        headers.set("X-Service-Timestamp", signed.timestamp().toString());
+        headers.set("X-Service-Signature", signed.signature());
+        headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+        try {
+            ResponseEntity<Map<String, Object>> res = restTemplate.exchange(URI.create(url),
+                HttpMethod.POST, new HttpEntity<>(Map.of("submissionIds",
+                    new java.util.ArrayList<>(submissionIds)), headers),
+                new ParameterizedTypeReference<Map<String, Object>>() { });
+            Object items = res.getBody() == null ? null : res.getBody().get("items");
+            if (items instanceof List<?> l) {
+                for (Object o : l) {
+                    if (o instanceof Map<?, ?> m) {
+                        Object sid = m.get("submissionId");
+                        Object pseudonym = m.get("pseudonym");
+                        if (sid != null) {
+                            out.put(sid instanceof UUID u ? u : UUID.fromString(String.valueOf(sid)),
+                                pseudonym == null ? null : String.valueOf(pseudonym));
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Pseudonym lookup failed — results return core columns only", e);
+        }
+        return out;
     }
 
     /** Identity purge — deletes pseudonym + submission_binding. */

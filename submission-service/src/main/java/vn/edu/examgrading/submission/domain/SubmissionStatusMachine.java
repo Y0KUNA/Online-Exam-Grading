@@ -25,6 +25,7 @@ public final class SubmissionStatusMachine {
             case READY_FOR_GRADING -> to == SubmissionStatus.GRADING
                     || to == SubmissionStatus.REVIEW_REQUIRED;
             case GRADING -> to == SubmissionStatus.COMPLETED
+                    || to == SubmissionStatus.FINALIZED // T23 withdraw during regrade
                     || to == SubmissionStatus.REVIEW_REQUIRED;
             case REVIEW_REQUIRED -> to == SubmissionStatus.GRADING
                     || to == SubmissionStatus.VALIDATING

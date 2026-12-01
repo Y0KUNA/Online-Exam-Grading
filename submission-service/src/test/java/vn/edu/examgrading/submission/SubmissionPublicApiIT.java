@@ -135,8 +135,8 @@ class SubmissionPublicApiIT {
             new JdbcProcessingJobRepository(jdbc),
             new vn.edu.examgrading.submission.repository.JdbcFileReplacementRepository(jdbc),
             storage, props, Clock.systemUTC(),
-            identityClient, resultClient, gradingClient, rabbitTemplate, jdbc, 10);
-            identityClient, rabbitTemplate, new SubmissionOutbox(jdbc), jdbc, 10);
+            identityClient, resultClient, gradingClient, rabbitTemplate,
+            new SubmissionOutbox(jdbc), jdbc, 10);
         controller = new SubmissionController(service);
     }
 
@@ -225,13 +225,16 @@ class SubmissionPublicApiIT {
         assertFalse(items.get(0).containsKey("objectKey"));
         assertFalse(items.get(0).containsKey("object_key"));
 
-        // processing job queued + validate message published
+        // processing job queued + validate message persisted to the §8 outbox
+        // (SubmissionOutboxRelay publishes it to RabbitMQ asynchronously)
         Integer jobs = jdbc.queryForObject(
             "select count(*) from processing_job where submission_id=? and step='VALIDATE' and status='QUEUED'",
             Integer.class, submissionId);
         assertEquals(1, jobs);
-        verify(rabbitTemplate).convertAndSend(eq("submission.processing"), eq("validate"),
-            any(vn.edu.examgrading.submission.messaging.ValidationWorker.ValidateJobMessage.class));
+        Integer outboxEvents = jdbc.queryForObject(
+            "select count(*) from submission_outbox where message_type='VALIDATE' and status='PENDING' and payload->>'submissionId'=?",
+            Integer.class, submissionId.toString());
+        assertEquals(1, outboxEvents);
 
         // SSE data source: submission_event holds UPLOADING then UPLOADED in order
         List<SubmissionEventRepository.EventRow> events =

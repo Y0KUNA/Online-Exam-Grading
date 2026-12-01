@@ -15,7 +15,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.web.server.ResponseStatusException;
 import vn.edu.examgrading.common.security.HmacSigner;
+import vn.edu.examgrading.examgrading.client.ResultClient;
 import vn.edu.examgrading.examgrading.client.SubmissionClient;
+import vn.edu.examgrading.examgrading.dto.SingleReviewAssignmentRequest;
 import vn.edu.examgrading.examgrading.service.AssignmentService;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -83,7 +85,9 @@ class InternalGradingControllerIT {
         jdbc = new JdbcTemplate(ds);
         controller = new InternalGradingController(jdbc, SECRET, new AssignmentService(jdbc, new SubmissionClient() {
             @Override public Map<String, Object> anonymizedAccess(UUID submissionId) { return Map.of(); }
-            @Override public Map<String, Object> changeStatus(UUID submissionId, String newStatus, int progress) { return Map.of(); }
+            @Override public Map<String, Object> submission(UUID submissionId) { return Map.of("status", "GRADING"); }
+            @Override public Map<String, Object> changeStatus(UUID submissionId, String newStatus,
+                    String expectedStatus, int progress, String reasonCode) { return Map.of(); }
         }));
         jdbc.update("insert into exam(exam_id,exam_code,name,subject) values(?,?,?,?)",
             examId, "IT-" + examId.toString().substring(0, 8), "IT Exam", "Math");
@@ -256,5 +260,178 @@ class InternalGradingControllerIT {
             () -> controller.purgeDetail(otherSubmission, CALLER, requestId, timestamp,
                 sign(CALLER, requestId, timestamp)));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    // ---------- §9.1 grading snapshot + assignments/check (R00) ----------
+
+    private static final String REVIEW_CALLER = "result-review-service";
+
+    private Map<String, Object> snapshot(UUID submissionId, String caller) {
+        UUID requestId = rid(); Instant timestamp = ts();
+        return controller.gradingSnapshot(submissionId, caller, requestId, timestamp,
+            sign(caller, requestId, timestamp));
+    }
+
+    private UUID assignment(UUID submissionId, UUID graderId, UUID reviewId, String status) {
+        UUID assignmentId = UUID.randomUUID();
+        jdbc.update("insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status,review_id) values(?,?,?,?,?,?)",
+            assignmentId, examId, submissionId, graderId, status, reviewId);
+        return assignmentId;
+    }
+
+    @Test
+    void gradingSnapshot_returnsConfigAttemptsLabelsAndScores() {
+        UUID submissionId = UUID.randomUUID();
+        UUID grader1 = UUID.randomUUID();
+        UUID grader2 = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        UUID a1 = assignment(submissionId, grader1, null, "COMPLETED");
+        assignment(submissionId, grader2, null, "COMPLETED");
+        UUID a3 = assignment(submissionId, UUID.randomUUID(), reviewId, "IN_PROGRESS");
+
+        UUID attempt1 = UUID.randomUUID();
+        jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,total_score,confirmed_at,attempt_no,is_regrade) values(?,?,'CONFIRMED',8.5,now(),1,false)",
+            attempt1, a1);
+        UUID q1 = UUID.randomUUID();
+        jdbc.update("insert into question_score(attempt_id,question_id,score,note) values(?,?,?,?)",
+            attempt1, q1, 8.5, "ok");
+        jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,attempt_no,is_regrade) values(?,?,'DRAFT',1,true)",
+            UUID.randomUUID(), a3);
+
+        Map<String, Object> res = snapshot(submissionId, REVIEW_CALLER);
+        assertEquals(examId, res.get("examId"));
+        assertEquals(false, res.get("crossGradingEnabled"));
+        assertEquals(1, res.get("graderCount"));
+
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> attempts = (java.util.List<Map<String, Object>>) res.get("attempts");
+        assertEquals(2, attempts.size());
+        Map<String, Object> confirmed = attempts.stream()
+            .filter(a -> "CONFIRMED".equals(a.get("status"))).findFirst().orElseThrow();
+        assertEquals(attempt1, confirmed.get("attemptId"));
+        assertEquals(grader1, confirmed.get("graderId"));
+        assertEquals(false, confirmed.get("isRegrade"));
+        assertTrue(((Number) confirmed.get("totalScore")).doubleValue() == 8.5);
+        assertTrue(confirmed.get("label").toString().startsWith("GK"));
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> qs = (java.util.List<Map<String, Object>>) confirmed.get("questionScores");
+        assertEquals(1, qs.size());
+        assertEquals(q1, qs.getFirst().get("questionId"));
+        Map<String, Object> regrade = attempts.stream()
+            .filter(a -> Boolean.TRUE.equals(a.get("isRegrade"))).findFirst().orElseThrow();
+        assertEquals("CL1", regrade.get("label"));
+    }
+
+    @Test
+    void gradingSnapshot_rejectsNonReviewCaller() {
+        UUID submissionId = UUID.randomUUID();
+        UUID requestId = rid(); Instant timestamp = ts();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> controller.gradingSnapshot(submissionId, CALLER, requestId, timestamp,
+                sign(CALLER, requestId, timestamp)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    @Test
+    void assignmentCheck_reportsLiveAssignmentOnly() {
+        UUID submissionId = UUID.randomUUID();
+        UUID graderId = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        assignment(submissionId, graderId, null, "ASSIGNED");
+        assignment(submissionId, other, null, "CANCELLED");
+
+        java.util.function.BiFunction<UUID, UUID, Map<String, Object>> check = (sid, gid) -> {
+            UUID requestId = rid(); Instant timestamp = ts();
+            return controller.assignmentCheck(sid, gid, REVIEW_CALLER, requestId, timestamp,
+                sign(REVIEW_CALLER, requestId, timestamp));
+        };
+        assertEquals(true, check.apply(submissionId, graderId).get("assigned"));
+        assertEquals(false, check.apply(submissionId, other).get("assigned"));
+        assertEquals(false, check.apply(UUID.randomUUID(), graderId).get("assigned"));
+    }
+
+    // ---------- SINGLE_REVIEW assignment (R00 task 7) ----------
+
+    private AssignmentService singleReviewService(UUID submissionId, UUID reviewId,
+            java.util.concurrent.atomic.AtomicReference<String[]> statusCalls) {
+        SubmissionClient subs = new SubmissionClient() {
+            @Override public Map<String, Object> anonymizedAccess(UUID id) { return Map.of(); }
+            @Override public Map<String, Object> submission(UUID id) {
+                return Map.of("status", "REVIEW_REQUIRED");
+            }
+            @Override public Map<String, Object> changeStatus(UUID id, String newStatus,
+                    String expectedStatus, int progress, String reasonCode) {
+                statusCalls.set(new String[]{newStatus, expectedStatus});
+                return Map.of();
+            }
+        };
+        ResultClient result = new ResultClient() {
+            @Override public void graderFlag(UUID sid, UUID gid, UUID aid, UUID qid, String reason) { }
+            @Override public void attemptConfirmed(UUID sid, UUID aid) { }
+            @Override public Map<String, Object> reviewState(UUID rid) {
+                return Map.of("reviewId", rid, "submissionId", submissionId,
+                    "status", "ACTION_AUTHORIZED", "authorizedAction", "REGRADE");
+            }
+        };
+        return new AssignmentService(jdbc, subs, null, null, result);
+    }
+
+    @Test
+    void singleReviewAssign_createsRegradeAssignmentAndSyncsStatus() {
+        UUID submissionId = UUID.randomUUID();
+        UUID graderId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        // prior normal grading must exist for the exam lookup
+        assignment(submissionId, UUID.randomUUID(), null, "COMPLETED");
+        java.util.concurrent.atomic.AtomicReference<String[]> calls =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        AssignmentService svc = singleReviewService(submissionId, reviewId, calls);
+
+        Map<String, Object> res = svc.singleReviewAssign(submissionId,
+            new SingleReviewAssignmentRequest(graderId, "SINGLE_REVIEW", true, reviewId));
+        assertEquals(true, res.get("isRegrade"));
+        assertEquals("ASSIGNED", res.get("status"));
+
+        Map<String, Object> row = jdbc.queryForMap(
+            "select review_id as \"reviewId\", status from grading_assignment where assignment_id=?",
+            res.get("assignmentId"));
+        assertEquals(reviewId, row.get("reviewId"));
+        // T15b: REVIEW_REQUIRED → GRADING synced after the call
+        assertArrayEquals(new String[]{"GRADING", "REVIEW_REQUIRED"}, calls.get());
+
+        // idempotent replay returns the same assignment
+        Map<String, Object> replay = svc.singleReviewAssign(submissionId,
+            new SingleReviewAssignmentRequest(graderId, "SINGLE_REVIEW", true, reviewId));
+        assertEquals(res.get("assignmentId"), replay.get("assignmentId"));
+    }
+
+    @Test
+    void singleReviewAssign_rejectsUnauthorizedReview() {
+        UUID submissionId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        assignment(submissionId, UUID.randomUUID(), null, "COMPLETED");
+        java.util.concurrent.atomic.AtomicReference<String[]> calls =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        singleReviewService(submissionId, reviewId, calls);
+        // stub returns REGRADE but for a different submission → mismatch 409
+        UUID otherSubmission = UUID.randomUUID();
+        AssignmentService wrongSubmission = new AssignmentService(jdbc,
+            new SubmissionClient() {
+                @Override public Map<String, Object> anonymizedAccess(UUID id) { return Map.of(); }
+                @Override public Map<String, Object> submission(UUID id) { return Map.of("status", "REVIEW_REQUIRED"); }
+                @Override public Map<String, Object> changeStatus(UUID id, String n, String e, int p, String r) { return Map.of(); }
+            }, null, null, new ResultClient() {
+                @Override public void graderFlag(UUID sid, UUID gid, UUID aid, UUID qid, String reason) { }
+                @Override public void attemptConfirmed(UUID sid, UUID aid) { }
+                @Override public Map<String, Object> reviewState(UUID rid) {
+                    return Map.of("reviewId", rid, "submissionId", otherSubmission,
+                        "status", "ACTION_AUTHORIZED", "authorizedAction", "REGRADE");
+                }
+            });
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> wrongSubmission.singleReviewAssign(submissionId,
+                new SingleReviewAssignmentRequest(UUID.randomUUID(), "SINGLE_REVIEW", true, reviewId)));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("REVIEW_SUBMISSION_MISMATCH", ex.getReason());
     }
 }

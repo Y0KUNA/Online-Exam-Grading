@@ -49,7 +49,6 @@ public class ValidationWorker {
         "submission.validate.retry.2m",
         "submission.validate.retry.10m"
     };
-    private static final String EXCHANGE = "submission.processing";
     private static final String DLQ = "submission.validate.dlq";
 
     private final RabbitTemplate rabbitTemplate;

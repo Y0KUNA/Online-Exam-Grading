@@ -1,6 +1,10 @@
 package vn.edu.examgrading.submission.anonymize;
 
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -25,17 +29,22 @@ import org.springframework.stereotype.Component;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.MaskRegions;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.CropRegion;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.CutRegion;
+import vn.edu.examgrading.submission.repository.PaperTemplateRepository.RedactionRegion;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.Region;
 
 /**
  * Builds the ANONYMIZED PDF per spec §7. Every scanned side is rasterized to an
- * RGB bitmap. Selected edge strips are removed from each output page.
- * Pages are cropped only from the explicit layout stored on the paper template.
+ * RGB bitmap. On the template page {@code maskPage} the mask region is filled
+ * pure white #FFFFFF and the số phách is drawn in black inside the print
+ * region; declared redaction regions are whitened the same way. Pages are then
+ * cropped only from the explicit layout stored on the paper template.
  * This avoids guessing a centre line: real templates can have covers, margins,
  * unequal page widths, and different layouts on the two sides of a sheet.
  */
 @Component
 public class PageMasker {
+
+    private static final int MARGIN_PX = 2;
 
     private final int renderDpi;
     private final int minRenderDpi;
@@ -104,6 +113,9 @@ public class PageMasker {
 
     byte[] doAnonymize(byte[] pdfBytes, MaskRegions regions, String pseudonym)
             throws MaskException, LimitExceededException {
+        if (pseudonym == null || pseudonym.isBlank()) {
+            throw new MaskException("PSEUDONYM_MISSING", "pseudonym is required");
+        }
         try (PDDocument src = PDDocument.load(new ByteArrayInputStream(pdfBytes));
              PDDocument out = new PDDocument();
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
@@ -122,6 +134,7 @@ public class PageMasker {
                 int dpi = resolveDpi(media.getWidth(), media.getHeight());
                 BufferedImage image = renderer.renderImageWithDPI(i, dpi, ImageType.RGB);
 
+                paintTemplatePage(image, regions, pseudonym, dpi, templatePageFor(i, regions));
                 renderedSides.add(new RenderedSide(image, dpi));
             }
             addLogicalPages(out, renderedSides, regions);
@@ -183,6 +196,75 @@ public class PageMasker {
         int width = (int) Math.round(region.width() * source.getWidth());
         int height = (int) Math.round(region.height() * source.getHeight());
         return crop(source, x, y, width, height);
+    }
+
+    /**
+     * §7.1: on the mask page, fill the mask region pure white and draw the
+     * pseudonym in black inside the print region; declared redaction regions
+     * are whitened as well. Runs on the source bitmap before any crop, so the
+     * anonymization survives whatever layout the crops select.
+     */
+    private void paintTemplatePage(BufferedImage image, MaskRegions regions, String pseudonym,
+            int dpi, int templatePage) {
+        boolean maskPage = templatePage == regions.maskPage();
+        boolean hasRedactions = regions.redactionRegions().stream()
+            .anyMatch(r -> r.templatePage() == templatePage);
+        if (!maskPage && !hasRedactions) {
+            return;
+        }
+        Graphics2D g = image.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (maskPage) {
+                whiten(g, image, regions.mask());
+                drawPseudonym(g, regions, pseudonym, image.getWidth(), image.getHeight(), dpi);
+            }
+            for (RedactionRegion redaction : regions.redactionRegions()) {
+                if (redaction.templatePage() == templatePage) {
+                    whiten(g, image, redaction.region());
+                }
+            }
+        } finally {
+            g.dispose();
+        }
+    }
+
+    private static void whiten(Graphics2D g, BufferedImage image, Region region) {
+        g.setColor(Color.WHITE);
+        g.fillRect((int) Math.round(region.x() * image.getWidth()),
+            (int) Math.round(region.y() * image.getHeight()),
+            (int) Math.round(region.width() * image.getWidth()),
+            (int) Math.round(region.height() * image.getHeight()));
+    }
+
+    private static void drawPseudonym(Graphics2D g, MaskRegions regions, String pseudonym,
+            int imgW, int imgH, int dpi) {
+        Region print = regions.print();
+        int px = (int) Math.round(print.x() * imgW);
+        int py = (int) Math.round(print.y() * imgH);
+        int pw = (int) Math.round(print.width() * imgW);
+        int ph = (int) Math.round(print.height() * imgH);
+
+        // fontSize is in PDF points; scale to rendered pixels via dpi/72.
+        int fontPx = Math.max(8, (int) Math.round(regions.fontSize() * dpi / 72.0));
+        Font font = new Font("SansSerif",
+            regions.fontName() != null && regions.fontName().toLowerCase().contains("bold")
+                ? Font.BOLD : Font.PLAIN, fontPx);
+        g.setFont(font);
+        g.setColor(Color.BLACK);
+
+        FontMetrics fm = g.getFontMetrics();
+        int textW = fm.stringWidth(pseudonym);
+        int textH = fm.getAscent();
+        int tx;
+        String align = regions.align() == null ? "CENTER" : regions.align().toUpperCase();
+        switch (align) {
+            case "LEFT" -> tx = px + MARGIN_PX;
+            case "RIGHT" -> tx = px + pw - textW - MARGIN_PX;
+            default -> tx = px + (pw - textW) / 2;
+        }
+        int ty = py + (ph + textH) / 2 - fm.getDescent();
+        g.drawString(pseudonym, tx, ty);
     }
 
     private static Region cropWithoutCuts(Region crop, int templatePage, MaskRegions regions)
@@ -264,8 +346,25 @@ public class PageMasker {
     }
 
     private void validateRegions(MaskRegions regions) throws MaskException {
-        if (regions == null || regions.cutRegions().isEmpty() || regions.templatePageCount() < 1) {
-            throw new MaskException("CUT_REGION_MISSING", "template has no cut region");
+        if (regions == null || regions.mask() == null || regions.print() == null) {
+            throw new MaskException("MASK_REGION_MISSING", "template has no mask/print region");
+        }
+        if (regions.templatePageCount() < 1 || regions.maskPage() < 1
+                || regions.maskPage() > regions.templatePageCount()) {
+            throw new MaskException("INVALID_REGION", "maskPage out of template page range");
+        }
+        for (Region r : new Region[]{regions.mask(), regions.print()}) {
+            if (r.x() < 0 || r.y() < 0 || r.width() <= 0 || r.height() <= 0
+                    || r.x() + r.width() > 1.0 || r.y() + r.height() > 1.0) {
+                throw new MaskException("INVALID_REGION", "region out of bounds: " + r);
+            }
+        }
+        Region m = regions.mask();
+        Region p = regions.print();
+        if (p.x() < m.x() || p.y() < m.y()
+                || p.x() + p.width() > m.x() + m.width()
+                || p.y() + p.height() > m.y() + m.height()) {
+            throw new MaskException("INVALID_REGION", "print region must be inside mask region");
         }
         for (CropRegion crop : regions.cropRegions()) {
             if (crop.templatePage() < 1 || crop.templatePage() > regions.templatePageCount()
@@ -286,6 +385,15 @@ public class PageMasker {
                     || region.height() <= 0 || region.x() + region.width() > 1.0
                     || region.y() + region.height() > 1.0) {
                 throw new MaskException("INVALID_CUT", "cut region out of bounds");
+            }
+        }
+        for (RedactionRegion redaction : regions.redactionRegions()) {
+            Region region = redaction.region();
+            if (redaction.templatePage() < 1 || redaction.templatePage() > regions.templatePageCount()
+                    || region == null || region.x() < 0 || region.y() < 0 || region.width() <= 0
+                    || region.height() <= 0 || region.x() + region.width() > 1.0
+                    || region.y() + region.height() > 1.0) {
+                throw new MaskException("INVALID_REGION", "redaction region out of bounds");
             }
         }
     }

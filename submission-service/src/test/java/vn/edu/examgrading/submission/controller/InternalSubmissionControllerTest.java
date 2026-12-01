@@ -9,11 +9,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.web.server.ResponseStatusException;
 import vn.edu.examgrading.common.security.HmacSigner;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
@@ -324,17 +326,19 @@ class InternalSubmissionControllerTest {
     // ---------- DELETE /{submissionId}/detail (retention purge §9.3) ----------
 
     @Test
-    @SuppressWarnings({"unchecked", "rawtypes"})
     void purgeDetail_deletesObjectsAndAllRows_returnsDone() {
         UUID id = UUID.randomUUID();
         UUID requestId = rid(); Instant timestamp = ts();
-        when(jdbc.query(contains("from exam_file"), any(org.springframework.jdbc.core.RowMapper.class), any()))
+        when(jdbc.query(contains("from exam_file"),
+                ArgumentMatchers.<RowMapper<String[]>>any(), any(Object[].class)))
             .thenReturn(java.util.List.of(
                 new String[]{"ORIGINAL", "orig-key.pdf"},
                 new String[]{"ANONYMIZED", "anon-key.pdf"}));
-        when(jdbc.query(contains("object_key from submission"), any(org.springframework.jdbc.core.RowMapper.class), any()))
+        when(jdbc.query(contains("object_key from submission"),
+                ArgumentMatchers.<RowMapper<String>>any(), any(Object[].class)))
             .thenReturn(java.util.List.of("sub-key.pdf"));
-        when(jdbc.query(contains("object_key from file_replacement"), any(org.springframework.jdbc.core.RowMapper.class), any()))
+        when(jdbc.query(contains("object_key from file_replacement"),
+                ArgumentMatchers.<RowMapper<String>>any(), any(Object[].class)))
             .thenReturn(java.util.List.of("repl-key.pdf"));
 
         Map<String, Object> res = controller.purgeDetail(id, CALLER, requestId, timestamp,
@@ -356,15 +360,17 @@ class InternalSubmissionControllerTest {
     }
 
     @Test
-    @SuppressWarnings({"unchecked", "rawtypes"})
     void purgeDetail_replayWithNoRows_stillReturnsDone() {
         UUID id = UUID.randomUUID();
         UUID requestId = rid(); Instant timestamp = ts();
-        when(jdbc.query(contains("from exam_file"), any(org.springframework.jdbc.core.RowMapper.class), any()))
+        when(jdbc.query(contains("from exam_file"),
+                ArgumentMatchers.<RowMapper<String[]>>any(), any(Object[].class)))
             .thenReturn(java.util.List.of());
-        when(jdbc.query(contains("object_key from submission"), any(org.springframework.jdbc.core.RowMapper.class), any()))
+        when(jdbc.query(contains("object_key from submission"),
+                ArgumentMatchers.<RowMapper<String>>any(), any(Object[].class)))
             .thenReturn(java.util.List.of());
-        when(jdbc.query(contains("object_key from file_replacement"), any(org.springframework.jdbc.core.RowMapper.class), any()))
+        when(jdbc.query(contains("object_key from file_replacement"),
+                ArgumentMatchers.<RowMapper<String>>any(), any(Object[].class)))
             .thenReturn(java.util.List.of());
 
         Map<String, Object> res = controller.purgeDetail(id, CALLER, requestId, timestamp,
@@ -380,6 +386,62 @@ class InternalSubmissionControllerTest {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
             () -> controller.purgeDetail(id, "submission-worker", requestId, timestamp,
                 sign("submission-worker", requestId, timestamp)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    // ---------- GET /internal/v1/submissions (reconcile feed §12) ----------
+
+    private static Map<String, Object> feedRow(UUID id, String updatedAt) {
+        Map<String, Object> row = new HashMap<>();
+        row.put("submissionId", id);
+        row.put("examId", UUID.randomUUID());
+        row.put("status", "GRADING");
+        row.put("version", 3);
+        row.put("updatedAt", java.sql.Timestamp.from(Instant.parse(updatedAt)));
+        return row;
+    }
+
+    @Test
+    void list_filtersAndPaginatesWithCursor() {
+        UUID id1 = UUID.randomUUID();
+        UUID id2 = UUID.randomUUID();
+        when(jdbc.queryForList(anyString(), any(Object[].class)))
+            .thenReturn(new java.util.ArrayList<>(java.util.List.of(
+                feedRow(id1, "2024-01-01T00:00:00Z"),
+                feedRow(id2, "2024-01-01T00:01:00Z"))));
+        UUID requestId = rid(); Instant timestamp = ts();
+
+        // limit=1 with 2 stubbed rows → first page of 1 + non-empty nextCursor
+        Map<String, Object> res = controller.list("GRADING", "2024-06-01T00:00:00Z",
+            null, 1, CALLER, requestId, timestamp, sign(CALLER, requestId, timestamp));
+
+        assertEquals(1, ((java.util.List<?>) res.get("items")).size());
+        assertFalse(((String) res.get("nextCursor")).isBlank());
+        verify(jdbc).queryForList(contains("status=?"), any(Object[].class));
+        verify(jdbc).queryForList(contains("updated_at < ?"), any(Object[].class));
+        verify(jdbc).queryForList(contains("order by updated_at, submission_id"), any(Object[].class));
+    }
+
+    @Test
+    void list_lastPage_returnsEmptyCursor() {
+        UUID id = UUID.randomUUID();
+        when(jdbc.queryForList(anyString(), any(Object[].class)))
+            .thenReturn(java.util.List.of(feedRow(id, "2024-01-01T00:00:00Z")));
+        UUID requestId = rid(); Instant timestamp = ts();
+
+        Map<String, Object> res = controller.list("GRADING", null, null, 100,
+            CALLER, requestId, timestamp, sign(CALLER, requestId, timestamp));
+
+        assertEquals(1, ((java.util.List<?>) res.get("items")).size());
+        assertEquals("", res.get("nextCursor"));
+    }
+
+    @Test
+    void list_disallowedCaller_throws403() {
+        UUID requestId = rid(); Instant timestamp = ts();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> controller.list("GRADING", null, null, 100, "submission-worker",
+                requestId, timestamp, sign("submission-worker", requestId, timestamp)));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
     }
 }

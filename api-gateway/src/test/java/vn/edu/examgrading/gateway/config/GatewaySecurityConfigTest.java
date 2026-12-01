@@ -46,6 +46,22 @@ class GatewaySecurityConfigTest {
         return webClient.get().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token");
     }
 
+    private WebTestClient.RequestHeadersSpec<?> post(String uri, String role) {
+        stubJwt(role);
+        return webClient.post().uri(uri)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .header(HttpHeaders.CONTENT_TYPE, "application/json")
+            .bodyValue("{}");
+    }
+
+    private WebTestClient.RequestHeadersSpec<?> put(String uri, String role) {
+        stubJwt(role);
+        return webClient.put().uri(uri)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .header(HttpHeaders.CONTENT_TYPE, "application/json")
+            .bodyValue("{}");
+    }
+
     @Test
     void submissionDetail_graderForbidden_officeAllowed() {
         String uri = "/api/v1/submissions/" + java.util.UUID.randomUUID();
@@ -97,5 +113,47 @@ class GatewaySecurityConfigTest {
     void unauthenticated_isUnauthorized() {
         webClient.get().uri("/api/v1/submissions/" + java.util.UUID.randomUUID())
             .exchange().expectStatus().isUnauthorized();
+    }
+
+    // ---------- R05: remark/withdraw/finalize/reviews role matrix ----------
+
+    @Test
+    void graderFlagReview_graderAndOfficeAllowed() {
+        String uri = "/api/v1/submissions/" + java.util.UUID.randomUUID() + "/reviews";
+        post(uri, "GRADER").exchange().expectStatus().isNotFound();
+        post(uri, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(uri, "COUNCIL").exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void withdraw_officeOnly() {
+        String uri = "/api/v1/reviews/" + java.util.UUID.randomUUID() + "/withdraw";
+        post(uri, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(uri, "GRADER").exchange().expectStatus().isForbidden();
+        post(uri, "COUNCIL").exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void remarkAndFinalize_officeOnly() {
+        String base = "/api/v1/submissions/" + java.util.UUID.randomUUID();
+        post(base + "/remark", "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(base + "/remark", "GRADER").exchange().expectStatus().isForbidden();
+        post(base + "/finalize", "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(base + "/finalize", "GRADER").exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void submissionAssignments_officeOnly() {
+        String uri = "/api/v1/submissions/" + java.util.UUID.randomUUID() + "/assignments";
+        post(uri, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(uri, "GRADER").exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void gradingPut_scores_graderAllowed_officeForbidden() {
+        // Regression: PUT /api/v1/grading/** trước đây bị rule EXAM_OFFICE nuốt → GRADER 403.
+        String uri = "/api/v1/grading/attempts/" + java.util.UUID.randomUUID() + "/scores";
+        put(uri, "GRADER").exchange().expectStatus().isNotFound();
+        put(uri, "EXAM_OFFICE").exchange().expectStatus().isForbidden();
     }
 }

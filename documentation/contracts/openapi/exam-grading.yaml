@@ -4,6 +4,91 @@ info:
   version: 0.1.0
   description: Internal endpoints for Exam & Grading service. Not exposed through Gateway.
 paths:
+  /internal/v1/grading/submissions/{submissionId}/grading-snapshot:
+    get:
+      summary: Full grading snapshot for §9.1 evaluation
+      description: |
+        Exam grading config (crossGradingEnabled, graderCount, threshold) +
+        every attempt with question scores and GK/CL labels. Called by
+        result-review-service (SNAPSHOT_CALLERS) for evaluation and finalize.
+        Requires service-to-service HMAC headers.
+      parameters:
+        - name: submissionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: '{examId,crossGradingEnabled,graderCount,threshold,attempts:[{attemptId,graderId,attemptNo,isRegrade,status,totalScore,label,questionScores}]}'
+        '403':
+          description: Invalid service signature or caller not in allowlist
+  /internal/v1/grading/submissions/{submissionId}/assignments/check:
+    get:
+      summary: Assignment probe for GRADER_FLAG reviews
+      description: |
+        `{assigned:boolean}` — true only when the grader holds a non-cancelled
+        assignment for the submission. Called by result-review-service before
+        creating a public GRADER_FLAG review (403 RESOURCE_FORBIDDEN otherwise).
+      parameters:
+        - name: submissionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: graderId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: '{assigned:boolean}'
+        '403':
+          description: Invalid service signature or caller not in allowlist
+  /internal/v1/grading/reviews/{reviewId}/discard-regrade:
+    post:
+      summary: Discard unconfirmed regrade work for a review (T23)
+      description: |
+        Cancels ASSIGNED/IN_PROGRESS assignments carrying `review_id` and
+        discards their DRAFT attempts; CONFIRMED regrade attempts are kept as
+        history (FR-024). Idempotent — safe to call on withdraw/DISMISS before
+        closing the review. Called by result-review-service.
+      parameters:
+        - name: reviewId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: '{cancelledAssignments,discardedAttempts}'
+        '403':
+          description: Invalid service signature or caller not in allowlist
+        '404':
+          description: REVIEW_NOT_FOUND
+  /internal/v1/grading/exams/{examId}/core:
+    get:
+      summary: Exam core snapshot for FinalResult (finalize §9.2)
+      description: 'Exam core snapshot {examId,name,subject} — stored on final_result at finalize. Caller: result-review-service.'
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Exam core fields }
+        '403': { description: Invalid service signature or caller not in allowlist }
+        '404': { description: EXAM_NOT_FOUND }
+  /internal/v1/grading/exams/{examId}/scale:
+    get:
+      summary: Exam score scale for SET_FINAL_SCORE validation
+      description: 'Exam score scale {examId,scale} — used to check council score range. Caller: result-review-service.'
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: '{examId,scale}' }
+        '403': { description: Invalid service signature or caller not in allowlist }
+        '404': { description: EXAM_NOT_FOUND }
   /internal/v1/grading/submissions/{submissionId}/attempt-summary:
     get:
       summary: Attempt counters for a submission

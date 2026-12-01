@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest;
 import vn.edu.examgrading.examgrading.dto.SaveQuestionScoreRequest;
 import vn.edu.examgrading.examgrading.dto.SaveScoresRequest;
+import vn.edu.examgrading.examgrading.dto.SingleReviewAssignmentRequest;
 import vn.edu.examgrading.examgrading.service.AssignmentService;
 
 /** APIs for the exam office to distribute work and for graders to open it. */
@@ -24,6 +25,18 @@ public class AssignmentController {
     @PostMapping({"/api/v1/exams/{examId}/assignments", "/api/v1/exams/{examId}/assignments/bulk"})
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> bulk(@PathVariable UUID examId, @RequestBody BulkAssignmentRequest request) { return assignments.bulkAssign(examId, request); }
+
+    /**
+     * SINGLE_REVIEW assignment (T15b): EO assigns one grader to re-grade a
+     * submission under an ACTION_AUTHORIZED(REGRADE) review. Routed here by the
+     * Gateway (see R05) even though the path sits under /api/v1/submissions.
+     */
+    @PostMapping("/api/v1/submissions/{submissionId}/assignments")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> singleReview(@PathVariable UUID submissionId,
+            @RequestBody SingleReviewAssignmentRequest request) {
+        return assignments.singleReviewAssign(submissionId, request);
+    }
 
     @GetMapping("/api/v1/grading/assignments")
     public Map<String, Object> list(@RequestParam UUID graderId) { return assignments.listAssignments(graderId); }

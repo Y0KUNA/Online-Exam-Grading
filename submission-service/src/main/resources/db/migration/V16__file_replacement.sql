@@ -7,7 +7,7 @@ CREATE TABLE file_replacement (
     version integer NOT NULL,
     object_key varchar(512) NOT NULL,
     declared_size_bytes bigint NOT NULL CHECK (declared_size_bytes <= 52428800),
-    reason text NOT NULL,   
+    reason text NOT NULL,
     status varchar(20) NOT NULL CHECK (status IN ('PENDING','COMPLETED','EXPIRED','CANCELLED')),
     upload_expires_at timestamptz NOT NULL,
     requested_by uuid NOT NULL,

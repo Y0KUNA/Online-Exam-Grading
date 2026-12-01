@@ -16,7 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.HttpHeaders;
 import vn.edu.examgrading.common.outbox.JdbcOutboxPublisher;
 import vn.edu.examgrading.resultreview.client.ExamGradingClient;
 import vn.edu.examgrading.resultreview.client.PurgeClient;
@@ -905,11 +904,6 @@ public class ReviewController {
         }
         return Map.of("items", items);
     }
-    @GetMapping("/exams/{examId}/results/export") public ResponseEntity<String> export(@PathVariable UUID examId) {
-        List<Map<String,Object>> rows=jdbc.queryForList("select submission_id,final_score,decision_source,finalized_at from final_result where exam_id=? and is_current=true order by finalized_at",examId);
-        StringBuilder csv=new StringBuilder("submissionId,finalScore,decisionSource,finalizedAt\n");
-        for(Map<String,Object> row:rows) csv.append(row.get("submission_id")).append(',').append(row.get("final_score")).append(',').append(row.get("decision_source")).append(',').append(row.get("finalized_at")).append('\n');
-        return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=results-"+examId+".csv").header(HttpHeaders.CONTENT_TYPE,"text/csv; charset=utf-8").body(csv.toString());
-    }
+    // §9.4 export moved to ExportController + ExportService (RESULTS_EXPORT_PLAN).
     private static String required(Map<String,Object> body,String key) { Object value=body.get(key); if(value==null||value.toString().isBlank()) throw new IllegalArgumentException(key+" is required"); return value.toString().trim(); }
 }

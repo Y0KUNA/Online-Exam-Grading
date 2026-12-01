@@ -212,6 +212,29 @@ public class InternalGradingController {
     }
 
     /**
+     * §9.4 export column map (RESULTS_EXPORT_PLAN E00): ordered question list
+     * {@code {examId, questions:[{questionId,orderNo,itemCode,maxScore}]}} so
+     * Result/Review can label per-question score columns Câu1…CâuN. 404 when
+     * the exam is unknown.
+     */
+    @GetMapping("/exams/{examId}/questions")
+    public Map<String, Object> examQuestions(@PathVariable UUID examId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        var exams = jdbc.queryForList("select exam_id as \"examId\" from exam where exam_id=?", examId);
+        if (exams.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        List<Map<String, Object>> questions = jdbc.queryForList("""
+            select question_id as "questionId", order_no as "orderNo",
+                   item_code as "itemCode", max_score as "maxScore"
+            from exam_question where exam_id=? order by order_no
+            """, examId);
+        return Map.of("examId", examId, "questions", questions);
+    }
+
+    /**
      * T23: Result withdraws/dismisses a REMARK review — cancel that review's
      * regrade assignments and discard their DRAFT attempts. CONFIRMED attempts
      * remain as history. Idempotent: replay finds no open work.

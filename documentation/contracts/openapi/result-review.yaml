@@ -205,11 +205,24 @@ paths:
       - { name: examId, in: path, required: true, schema: { type: string, format: uuid } }
       - { name: format, in: query, schema: { type: string, enum: [csv, xlsx], default: csv } }
     get:
-      summary: Export kết quả (EXAM_OFFICE, FR-021)
+      summary: Export kết quả đầy đủ §9.4 (EXAM_OFFICE, FR-021)
       description: |
-        CSV UTF-8 BOM / XLSX SXSSF streaming, `Cache-Control: no-store`.
-        Trước purge đủ cột §9.4; sau purge chỉ cột lõi.
+        Chỉ khi **mọi submission của kỳ thi đều FINALIZED** — còn bài chưa
+        chốt → 409 `RESULTS_NOT_FINALIZED` kèm `unfinalizedCount`.
+        Cột: Kỳ thi, Môn, SBD, Họ tên, Lớp, Phách; mỗi giám khảo GKi:
+        `GKi_Tổng, GKi_Câu1…CâuN, GKi_Ghi chú` (chỉ attempt CONFIRMED không
+        regrade); Điểm cuối, Nguồn quyết định, Trạng thái, Ghi chú vấn đề.
+        CSV UTF-8 BOM + escape RFC 4180; XLSX SXSSF streaming;
+        `Cache-Control: no-store`. Sau purge (`purge_status` IN_PROGRESS/PURGED)
+        chỉ còn cột lõi — phách/điểm câu/ghi chú để trống (FR-025).
       responses:
-        '200': { description: File stream + Content-Disposition }
+        '200':
+          description: File stream + Content-Disposition (`results-{examId}.csv|.xlsx`)
+          content:
+            text/csv: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
         '403': { description: Role is not EXAM_OFFICE }
-        '409': { description: RESULTS_NOT_FINALIZED }
+        '409':
+          description: '{code:"RESULTS_NOT_FINALIZED", warning, unfinalizedCount}'
+        '422': { description: '{code:"UNSUPPORTED_FORMAT"} — chỉ csv|xlsx' }

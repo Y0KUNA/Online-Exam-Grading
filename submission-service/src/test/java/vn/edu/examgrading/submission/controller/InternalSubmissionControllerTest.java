@@ -413,7 +413,7 @@ class InternalSubmissionControllerTest {
 
         // limit=1 with 2 stubbed rows → first page of 1 + non-empty nextCursor
         Map<String, Object> res = controller.list("GRADING", "2024-06-01T00:00:00Z",
-            null, 1, CALLER, requestId, timestamp, sign(CALLER, requestId, timestamp));
+            null, null, 1, CALLER, requestId, timestamp, sign(CALLER, requestId, timestamp));
 
         assertEquals(1, ((java.util.List<?>) res.get("items")).size());
         assertFalse(((String) res.get("nextCursor")).isBlank());
@@ -429,7 +429,7 @@ class InternalSubmissionControllerTest {
             .thenReturn(java.util.List.of(feedRow(id, "2024-01-01T00:00:00Z")));
         UUID requestId = rid(); Instant timestamp = ts();
 
-        Map<String, Object> res = controller.list("GRADING", null, null, 100,
+        Map<String, Object> res = controller.list("GRADING", null, null, null, 100,
             CALLER, requestId, timestamp, sign(CALLER, requestId, timestamp));
 
         assertEquals(1, ((java.util.List<?>) res.get("items")).size());
@@ -437,10 +437,23 @@ class InternalSubmissionControllerTest {
     }
 
     @Test
+    void list_examIdFilter_addsWhereClause() {
+        UUID examId = UUID.randomUUID();
+        when(jdbc.queryForList(anyString(), any(Object[].class)))
+            .thenReturn(java.util.List.of(feedRow(UUID.randomUUID(), "2024-01-01T00:00:00Z")));
+        UUID requestId = rid(); Instant timestamp = ts();
+
+        controller.list(null, null, examId.toString(), null, 100,
+            CALLER, requestId, timestamp, sign(CALLER, requestId, timestamp));
+
+        verify(jdbc).queryForList(contains("exam_id = ?"), any(Object[].class));
+    }
+
+    @Test
     void list_disallowedCaller_throws403() {
         UUID requestId = rid(); Instant timestamp = ts();
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-            () -> controller.list("GRADING", null, null, 100, "submission-worker",
+            () -> controller.list("GRADING", null, null, null, 100, "submission-worker",
                 requestId, timestamp, sign("submission-worker", requestId, timestamp)));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
     }

@@ -66,6 +66,7 @@ public class InternalSubmissionController {
     @GetMapping
     public Map<String,Object> list(@RequestParam(required = false) String status,
         @RequestParam(required = false) String updatedBefore,
+        @RequestParam(required = false) String examId,
         @RequestParam(required = false) String cursor,
         @RequestParam(defaultValue = "100") int limit,
         @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
@@ -84,6 +85,10 @@ public class InternalSubmissionController {
         if (updatedBefore != null && !updatedBefore.isBlank()) {
             sql.append(" and updated_at < ?");
             params.add(Timestamp.from(Instant.parse(updatedBefore)));
+        }
+        if (examId != null && !examId.isBlank()) {
+            sql.append(" and exam_id = ?");
+            params.add(UUID.fromString(examId));
         }
         if (cursor != null && !cursor.isBlank()) {
             String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8)

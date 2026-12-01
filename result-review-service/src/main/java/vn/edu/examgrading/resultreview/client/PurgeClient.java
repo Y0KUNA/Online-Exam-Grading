@@ -121,15 +121,31 @@ public class PurgeClient {
      */
     public Map<String, Object> listSubmissions(String status, Instant updatedBefore,
             String cursor, int limit) {
-        StringBuilder url = new StringBuilder(submissionBaseUrl + "/internal/v1/submissions?status=")
-            .append(URLEncoder.encode(status, StandardCharsets.UTF_8));
+        return listSubmissions(status, updatedBefore, null, cursor, limit);
+    }
+
+    /**
+     * Same feed with an optional {@code examId} filter — used by the §9.4
+     * export guard to count an exam's non-FINALIZED submissions (E00 task 2).
+     */
+    public Map<String, Object> listSubmissions(String status, Instant updatedBefore,
+            UUID examId, String cursor, int limit) {
+        StringBuilder url = new StringBuilder(submissionBaseUrl + "/internal/v1/submissions");
+        java.util.List<String> params = new java.util.ArrayList<>();
+        if (status != null && !status.isBlank()) {
+            params.add("status=" + URLEncoder.encode(status, StandardCharsets.UTF_8));
+        }
         if (updatedBefore != null) {
-            url.append("&updatedBefore=").append(URLEncoder.encode(updatedBefore.toString(), StandardCharsets.UTF_8));
+            params.add("updatedBefore=" + URLEncoder.encode(updatedBefore.toString(), StandardCharsets.UTF_8));
+        }
+        if (examId != null) {
+            params.add("examId=" + examId);
         }
         if (cursor != null && !cursor.isBlank()) {
-            url.append("&cursor=").append(URLEncoder.encode(cursor, StandardCharsets.UTF_8));
+            params.add("cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8));
         }
-        url.append("&limit=").append(limit);
+        params.add("limit=" + limit);
+        url.append('?').append(String.join("&", params));
         SignedServiceRequest signed = ServiceRequestSigner.sign(
             secret, CALLER, UUID.randomUUID(), Instant.now());
         HttpHeaders headers = new HttpHeaders();

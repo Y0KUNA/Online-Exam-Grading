@@ -25,4 +25,7 @@ public interface ExamGradingClient {
 
     /** {@code GET /internal/v1/grading/exams/{id}/scale} → {@code {examId,scale}}. */
     Map<String, Object> examScale(UUID examId);
+
+    /** {@code GET /internal/v1/grading/exams/{id}/questions} → ordered question list (§9.4 export). */
+    Map<String, Object> examQuestions(UUID examId);
 }

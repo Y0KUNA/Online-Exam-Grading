@@ -90,6 +90,17 @@ public class HttpExamGradingClient implements ExamGradingClient {
         return res.getBody() == null ? Map.of() : res.getBody();
     }
 
+    @Override
+    public Map<String, Object> examQuestions(UUID examId) {
+        SignedServiceRequest signed = ServiceRequestSigner.sign(secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = signedHeaders(signed);
+        ResponseEntity<Map<String, Object>> res = restTemplate.exchange(URI.create(
+            baseUrl + "/internal/v1/grading/exams/" + examId + "/questions"),
+            HttpMethod.GET, new HttpEntity<>(headers),
+            new ParameterizedTypeReference<Map<String, Object>>() { });
+        return res.getBody() == null ? Map.of() : res.getBody();
+    }
+
     static HttpHeaders signedHeaders(SignedServiceRequest signed) {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Service-Caller", signed.caller());

@@ -4,6 +4,25 @@ info:
   version: 0.1.0
   description: Internal endpoints for Submission service. Not exposed through Gateway.
 paths:
+  /internal/v1/submissions:
+    get:
+      summary: Keyset-paginated submission feed (§12 reconcile + §9.4 export guard)
+      description: |
+        `{items:[{submissionId,examId,status,version,updatedAt}], nextCursor}` —
+        ordered by `(updated_at, submission_id)`; `nextCursor` is opaque
+        base64 `instant|uuid`, empty string means last page. Filters:
+        `status` (exact), `updatedBefore` (ISO instant), `examId` (uuid,
+        added for the export RESULTS_NOT_FINALIZED guard), `limit` ≤500.
+        Callers: exam-grading-service, result-review-service.
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: updatedBefore, in: query, schema: { type: string, format: date-time } }
+        - { name: examId, in: query, schema: { type: string, format: uuid } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, maximum: 500 } }
+      responses:
+        '200': { description: '{items, nextCursor}' }
+        '403': { description: Invalid service signature or caller not in allowlist }
   /internal/v1/submissions/{submissionId}:
     get:
       summary: Get submission status snapshot

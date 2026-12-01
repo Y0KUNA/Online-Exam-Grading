@@ -76,6 +76,22 @@ paths:
         '200': { description: Exam core fields }
         '403': { description: Invalid service signature or caller not in allowlist }
         '404': { description: EXAM_NOT_FOUND }
+  /internal/v1/grading/exams/{examId}/questions:
+    get:
+      summary: Ordered question list for §9.4 export columns
+      description: |
+        `{examId, questions:[{questionId, orderNo, itemCode, maxScore}]}` ordered
+        by `order_no` — Result/Review maps question_id → CâuN export column.
+        Caller: result-review-service.
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: '{examId, questions:[...]}' }
+        '403': { description: Invalid service signature or caller not in allowlist }
+        '404': { description: EXAM_NOT_FOUND }
   /internal/v1/grading/exams/{examId}/scale:
     get:
       summary: Exam score scale for SET_FINAL_SCORE validation

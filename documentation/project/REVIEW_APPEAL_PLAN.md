@@ -4,7 +4,6 @@
 > Dựa trên: `specification/10-implementation-spec.md` (v1.5) + `source/05-api-contracts-ver-final.md` (v1.3)
 > Mục tiêu: Hoàn thiện luồng Review (GRADER_FLAG, SCORE_DIFFERENCE) và Phúc khảo (REMARK), gồm quyết định Hội đồng, chấm lại (REGRADE), finalize có versioning và retention_hold.
 > v1.0: Bổ sung các phần còn thiếu so với code hiện tại; luồng ANONYMIZATION (T08/T11/T17/T18/T24/T27/T28) đã xong ở UPLOAD_COMPLETION_PLAN TICKET 09/10, plan này chỉ nhắc lại điểm nối.
-> v1.1: Code merge mới đã implement ~60% grading attempt lifecycle (xem R00) và submission outbox→RabbitMQ; R01 đã xong. **Lưu ý lệch spec đã xử lý:** `confirmAttempt` từng tự chuyển GRADING→COMPLETED khi hết assignment — đã gỡ, giờ gọi Result `attempts-confirmed` để §9.1 quyết định (R00 task 6 + R02 task 2 một phần). Nguyên tắc giữ nguyên: exam-grading chỉ báo attempt CONFIRMED, Result quyết status bài thi — mọi logic chấm thêm sau này (cross mean, regrade…) không được đặt quyết định status ở exam-grading.
 
 ## Trả lời nhanh: luồng này thuộc service nào?
 
@@ -260,9 +259,3 @@ R05 (gateway — PUT /grading/** conflict là bug chặn GRADER, nên làm sớm
 | Q-R4 | `POST /reviews/{id}/notes` public có trong spec không? | Không — chỉ gộp note qua grader-flag; nếu cần thêm sau |
 | Q-R5 | Export §9.4 đầy đủ (XLSX, mọi cột GK) nằm trong scope plan này? | Tách ticket riêng — độc lập với remark |
 
-## Notes
-
-- Mọi logic thời gian dùng `Clock` inject; không service nào query DB service khác; không PII/phách/điểm câu trong log.
-- ~~`review.version` check trong `decide()`~~ → đã giải quyết ở R04 task 6: `decide()` `@Transactional`, status transition qua outbox `expectedStatus=REVIEW_REQUIRED` + `UPDATE review ... WHERE status='OPEN'` trả 0 → 409.
-- ~~COUNCIL `decision` chưa check `finalScore ≤ Exam.scale`~~ → đã giải quyết ở R04: `GET /internal/v1/grading/exams/{id}/scale` (thêm R00) + check `SCORE_OUT_OF_RANGE`; endpoint path đúng `/internal/v1/grading/exams/...` (fix bug client ở R05 task 3).
-- `GRADER` hiện không đọc được `/api/v1/submissions/**` (gateway EO-only) — đúng spec E-06; grader dùng `/api/v1/grading/**`.

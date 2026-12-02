@@ -21,6 +21,7 @@ import vn.edu.examgrading.resultreview.client.ExamGradingClient;
 import vn.edu.examgrading.resultreview.client.PurgeClient;
 
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class ReviewControllerTest {
 
     @Mock private JdbcTemplate jdbc;

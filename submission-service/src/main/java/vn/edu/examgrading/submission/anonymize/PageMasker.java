@@ -42,6 +42,7 @@ import vn.edu.examgrading.submission.repository.PaperTemplateRepository.Region;
  * unequal page widths, and different layouts on the two sides of a sheet.
  */
 @Component
+@SuppressWarnings("null")
 public class PageMasker {
 
     private static final int MARGIN_PX = 2;

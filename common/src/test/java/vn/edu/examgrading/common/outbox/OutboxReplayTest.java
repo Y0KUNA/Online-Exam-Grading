@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class OutboxReplayTest {
 
     @Mock private JdbcTemplate jdbc;

@@ -353,7 +353,10 @@ public class InternalReviewController {
      * both the review unique index and the submission status replay guard
      * duplicates. Natural idempotency replaces a stored-response record here.
      */
-    @PostMapping("/submissions/{submissionId}/attempts-confirmed")
+    // Canonical: spec-10 §4.2 `attempts-confirmed`; `attempt-confirmed` (singular)
+    // là alias theo spec-05 v1.2 — cùng handler, cùng ngữ nghĩa idempotent.
+    @PostMapping({"/submissions/{submissionId}/attempts-confirmed",
+                  "/submissions/{submissionId}/attempt-confirmed"})
     @Transactional
     public Map<String, Object> attemptConfirmed(@PathVariable UUID submissionId,
             @RequestBody Map<String, Object> body,

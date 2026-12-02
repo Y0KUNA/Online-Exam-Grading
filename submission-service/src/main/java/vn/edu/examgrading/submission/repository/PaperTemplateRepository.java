@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 /** Template lookup contract used by the upload guard (impl in TICKET 03). */
+@SuppressWarnings("null")
 public interface PaperTemplateRepository {
 
     boolean existsActive(UUID templateId);

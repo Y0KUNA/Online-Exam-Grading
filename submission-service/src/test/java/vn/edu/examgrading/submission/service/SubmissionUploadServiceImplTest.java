@@ -123,6 +123,8 @@ class SubmissionUploadServiceImplTest {
             submissionRepo, templateRepo, eventRepo, examFileRepo, processingJobRepo,
             fileReplacementRepo, gateway, props, clock, identityClient, resultClient,
             gradingClient, rabbitTemplate, outbox, jdbcTemplate, 10);
+        // Q-08: init requires the exam to be ACTIVE; default stub approves every exam.
+        lenient().when(gradingClient.examStatus(any())).thenReturn(Map.of("status", "ACTIVE"));
     }
 
     @Test

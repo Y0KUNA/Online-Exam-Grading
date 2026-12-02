@@ -241,7 +241,10 @@ public class AnonymizationPreviewService {
         if (mask == null || print == null) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REGION");
         }
-        MaskRegions merged = new MaskRegions(mask, print, fontName, fontSize, align);
+        // MaskRegions.fontSize là primitive double — fallback 12.0 (default của JdbcPaperTemplateRepository)
+        // khi cả override lẫn base đều không khai báo, tránh unboxing NPE.
+        double fontSizePt = fontSize != null ? fontSize : 12.0;
+        MaskRegions merged = new MaskRegions(mask, print, fontName, fontSizePt, align);
         // Same §6.4 validation PageMasker applies — fail fast with 422.
         try {
             pageMasker.validateRegionsForPreview(merged);

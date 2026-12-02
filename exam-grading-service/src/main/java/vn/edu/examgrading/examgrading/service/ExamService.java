@@ -3,9 +3,14 @@ package vn.edu.examgrading.examgrading.service;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +25,7 @@ public class ExamService {
     private final JdbcExamRepository exams;
     private final RubricFileStorage rubricFiles;
     private final RubricStorageProperties rubricStorage;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
     public ExamService(JdbcExamRepository exams, RubricFileStorage rubricFiles, RubricStorageProperties rubricStorage) {
@@ -48,7 +54,19 @@ public class ExamService {
         return exams.findById(id);
     }
 
-    public List<Map<String, Object>> questions(UUID examId) { return QuestionTree.fromRows(exams.findQuestions(examId)); }
+    public List<Map<String, Object>> questions(UUID examId) {
+        List<Map<String, Object>> tree = QuestionTree.fromRows(exams.findQuestions(examId));
+        QuestionTree.attachCriteria(tree, criteriaByQuestion(exams.findCriteria(examId)));
+        return tree;
+    }
+
+    private static Map<UUID, List<Map<String, Object>>> criteriaByQuestion(List<Map<String, Object>> rows) {
+        Map<UUID, List<Map<String, Object>>> byQuestion = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            byQuestion.computeIfAbsent((UUID) row.get("questionId"), k -> new ArrayList<>()).add(row);
+        }
+        return byQuestion;
+    }
     public List<Map<String, Object>> rubrics(UUID examId) { return exams.findRubrics(examId); }
 
     /** Supplies a short-lived signed URL rather than exposing a MinIO object key. */
@@ -82,6 +100,7 @@ public class ExamService {
         String itemCode = nullable(body.get("itemCode"));
         if (itemCode == null) itemCode = parentQuestionId == null ? "C" + orderNo : "C" + orderNo + "a";
         exams.insertQuestion(id, examId, parentQuestionId, itemCode, orderNo, required(nullable(body.get("content")), "content"), maxScore, bool(body, "required", true));
+        insertCriteria(examId, id, body.get("criteria"), maxScore);
         return Map.of("questionId", id, "examId", examId, "parentQuestionId", parentQuestionId == null ? "" : parentQuestionId, "itemCode", itemCode, "orderNo", orderNo, "maxScore", maxScore);
     }
 
@@ -107,6 +126,7 @@ public class ExamService {
             BigDecimal score = decimal(item, "maxScore", null);
             if (score == null || score.signum() < 0) throw new IllegalArgumentException("Leaf " + code + " must have a non-negative maxScore");
             exams.insertQuestion(id, examId, parentId, code, currentOrder, content, score, bool(item, "required", true));
+            insertCriteria(examId, id, item.get("criteria"), score);
             return score;
         }
         exams.insertQuestion(id, examId, parentId, code, currentOrder, content, BigDecimal.ZERO, bool(item, "required", true));
@@ -114,6 +134,62 @@ public class ExamService {
         for (Object child : children) total = total.add(insertTreeItem(examId, id, map(child), order));
         exams.updateQuestionMaxScore(id, total);
         return total;
+    }
+
+    /**
+     * FR-004: imports the first DOCX table as a {@code DOCX_TABLE} rubric in
+     * DRAFT — never auto-activates. 415 for non-DOCX, 422
+     * {@code UNSUPPORTED_DOCX_TABLE} for nested tables/abnormal merges.
+     */
+    @Transactional
+    public Map<String, Object> importDocxRubric(UUID examId, org.springframework.web.multipart.MultipartFile file)
+            throws java.io.IOException {
+        if (file == null || file.isEmpty()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "EMPTY_FILE");
+        }
+        String filename = file.getOriginalFilename() == null ? ""
+            : file.getOriginalFilename().toLowerCase(java.util.Locale.ROOT);
+        String contentType = file.getContentType() == null ? ""
+            : file.getContentType().toLowerCase(java.util.Locale.ROOT);
+        boolean docxHint = filename.endsWith(".docx")
+            || contentType.contains("wordprocessingml") || contentType.contains("officedocument");
+        if (!docxHint) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE");
+        }
+        DocxRubricParser.Parsed parsed;
+        try {
+            parsed = DocxRubricParser.parse(file.getInputStream());
+        } catch (DocxRubricParser.NotDocxException e) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE");
+        } catch (DocxRubricParser.UnsupportedTableException e) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_DOCX_TABLE");
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (DocxRubricParser.Row row : parsed.rows()) {
+            List<Map<String, Object>> cells = new ArrayList<>();
+            for (DocxRubricParser.Cell cell : row.cells()) {
+                cells.add(Map.of("text", cell.text(), "rowspan", cell.rowspan(), "colspan", cell.colspan()));
+            }
+            rows.add(Map.of("cells", cells));
+        }
+        UUID id = UUID.randomUUID();
+        try {
+            exams.insertRubric(id, examId, objectMapper.writeValueAsString(
+                Map.of("type", "DOCX_TABLE", "rows", rows)));
+        } catch (Exception e) {
+            throw new IllegalStateException("cannot serialize rubric content", e);
+        }
+        List<Map<String, Object>> suggestions = new ArrayList<>();
+        for (DocxRubricParser.Suggestion s : parsed.suggestions()) {
+            suggestions.add(Map.of("questionOrder", s.questionOrder(), "maxScore", s.maxScore(),
+                "sourceText", s.sourceText()));
+        }
+        return Map.of("rubricId", id, "status", "DRAFT",
+            "table", Map.of("rows", rows), "scoreSuggestions", suggestions);
     }
 
     @Transactional
@@ -157,9 +233,153 @@ public class ExamService {
     @Transactional
     public Map<String, Object> activateRubric(UUID examId, UUID rubricId, Map<String, Object> body) {
         if (!bool(body, "confirmed", false)) throw new IllegalArgumentException("CONFIRMATION_REQUIRED");
-        exams.deactivateRubrics(examId);
+        validateRubricScale(examId, rubricId);
+        exams.supersedeActiveRubrics(examId);
         exams.activateRubric(rubricId, examId);
         return Map.of("rubricId", rubricId, "status", "ACTIVE");
+    }
+
+    /**
+     * BR-001: a MANUAL rubric's per-question criteria must sum to that
+     * question's maxScore ({@code questionOrder} maps to leaf {@code order_no}).
+     * DOCX_TABLE rubrics carry no structured scores and are skipped.
+     */
+    private void validateRubricScale(UUID examId, UUID rubricId) {
+        String content = exams.findRubricContent(rubricId, examId);
+        if (content == null) return;
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(content, new TypeReference<>() { });
+            if (!"MANUAL".equals(parsed.get("type")) || !(parsed.get("items") instanceof List<?> items)) return;
+            Map<Integer, BigDecimal> maxByOrder = new java.util.HashMap<>();
+            Set<UUID> parents = new HashSet<>();
+            List<Map<String, Object>> rows = exams.findQuestions(examId);
+            for (Map<String, Object> row : rows) {
+                if (row.get("parentQuestionId") != null) parents.add((UUID) row.get("parentQuestionId"));
+            }
+            for (Map<String, Object> row : rows) {
+                if (!parents.contains(row.get("questionId"))) {
+                    maxByOrder.put((Integer) row.get("orderNo"), (BigDecimal) row.get("maxScore"));
+                }
+            }
+            for (Object raw : items) {
+                if (!(raw instanceof Map<?, ?> item) || !(item.get("criteria") instanceof List<?> criteria)
+                    || criteria.isEmpty() || !(item.get("questionOrder") instanceof Number order)) continue;
+                BigDecimal questionMax = maxByOrder.get(order.intValue());
+                if (questionMax == null) continue;
+                BigDecimal sum = BigDecimal.ZERO;
+                for (Object c : criteria) {
+                    if (c instanceof Map<?, ?> criterion && criterion.get("maxScore") instanceof Number n) {
+                        sum = sum.add(new BigDecimal(n.toString()));
+                    }
+                }
+                if (sum.signum() > 0 && sum.compareTo(questionMax) != 0) {
+                    throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_SCALE_MISMATCH");
+                }
+            }
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (Exception ignored) {
+            // Unparseable/foreign rubric content: nothing structured to validate.
+        }
+    }
+
+    /** PATCH /exams/{id}: merges provided fields over the current draft; §3.2 forbids edits once ACTIVE. */
+    @Transactional
+    public Map<String, Object> update(UUID examId, Map<String, Object> body) {
+        Map<String, Object> exam = exams.findById(examId);
+        if (!"DRAFT".equals(exam.get("status"))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.CONFLICT, "EXAM_NOT_DRAFT");
+        }
+        String name = body.containsKey("name") ? required(nullable(body.get("name")), "name") : (String) exam.get("name");
+        String subject = body.containsKey("subject") ? required(nullable(body.get("subject")), "subject") : (String) exam.get("subject");
+        Object examTime = body.containsKey("examTime") ? parseExamTime(nullable(body.get("examTime"))) : exam.get("examTime");
+        String gradeLevel = body.containsKey("gradeLevel") ? nullable(body.get("gradeLevel")) : (String) exam.get("gradeLevel");
+        UUID templateId = body.containsKey("templateId") ? uuid(body.get("templateId")) : uuid(exam.get("templateId"));
+        BigDecimal scale = body.containsKey("scale") ? decimal(body, "scale", null) : (BigDecimal) exam.get("scale");
+        boolean crossGrading = body.containsKey("crossGradingEnabled") ? bool(body, "crossGradingEnabled", false) : Boolean.TRUE.equals(exam.get("crossGradingEnabled"));
+        int graderCount = body.containsKey("graderCount") ? integer(body, "graderCount", 0) : ((Number) exam.get("graderCount")).intValue();
+        BigDecimal threshold = body.containsKey("differenceThreshold") ? decimal(body, "differenceThreshold", null) : (BigDecimal) exam.get("differenceThreshold");
+        if (graderCount < 1 || (crossGrading && graderCount < 2) || threshold == null || threshold.signum() < 0 || scale == null || scale.signum() <= 0) {
+            throw new IllegalArgumentException("Invalid grading configuration");
+        }
+        if (templateId == null) throw new IllegalArgumentException("templateId is required");
+        if (!exams.updateDraft(examId, name, subject, examTime, gradeLevel, templateId, scale, crossGrading, graderCount, threshold)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.CONFLICT, "EXAM_NOT_DRAFT");
+        }
+        return exams.findById(examId);
+    }
+
+    /** §3.2 DRAFT → ACTIVE: needs a template, an ACTIVE rubric, and leaf scores summing to scale. */
+    @Transactional
+    public Map<String, Object> activate(UUID examId) {
+        Map<String, Object> exam = exams.findById(examId);
+        if (!"DRAFT".equals(exam.get("status"))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.CONFLICT, "EXAM_NOT_DRAFT");
+        }
+        if (exam.get("templateId") == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "EXAM_TEMPLATE_REQUIRED");
+        }
+        if (!exams.hasActiveRubric(examId)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "EXAM_NO_ACTIVE_RUBRIC");
+        }
+        BigDecimal total = exams.totalMaxScore(examId);
+        BigDecimal scale = (BigDecimal) exam.get("scale");
+        if (total.compareTo(scale) != 0) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_SCALE_MISMATCH");
+        }
+        exams.transitionStatus(examId, "DRAFT", "ACTIVE");
+        return exams.findById(examId);
+    }
+
+    /** §3.2 ACTIVE → CLOSED; terminal state, no way back. */
+    @Transactional
+    public Map<String, Object> close(UUID examId) {
+        Map<String, Object> exam = exams.findById(examId);
+        if (!"ACTIVE".equals(exam.get("status"))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.CONFLICT, "EXAM_NOT_ACTIVE");
+        }
+        exams.transitionStatus(examId, "ACTIVE", "CLOSED");
+        return exams.findById(examId);
+    }
+
+    /**
+     * FR-002/BR-001: optional per-question criteria. When present, their
+     * maxScore values must sum exactly to the question maxScore, otherwise
+     * 422 {@code CRITERIA_SUM_MISMATCH}.
+     */
+    private void insertCriteria(UUID examId, UUID questionId, Object rawCriteria, BigDecimal questionMax) {
+        if (!(rawCriteria instanceof List<?> criteria) || criteria.isEmpty()) return;
+        BigDecimal sum = BigDecimal.ZERO;
+        List<Map<String, Object>> parsed = new ArrayList<>();
+        for (Object raw : criteria) {
+            Map<String, Object> criterion = map(raw);
+            String label = required(nullable(criterion.get("label")), "criterion label");
+            BigDecimal maxScore = decimal(criterion, "maxScore", null);
+            if (maxScore == null || maxScore.signum() <= 0) throw new IllegalArgumentException("criterion maxScore must be positive");
+            sum = sum.add(maxScore);
+            Map<String, Object> parsedCriterion = new java.util.HashMap<>();
+            parsedCriterion.put("label", label);
+            parsedCriterion.put("description", nullable(criterion.get("description")));
+            parsedCriterion.put("maxScore", maxScore);
+            parsed.add(parsedCriterion);
+        }
+        if (sum.compareTo(questionMax) != 0) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "CRITERIA_SUM_MISMATCH");
+        }
+        int order = 0;
+        for (Map<String, Object> criterion : parsed) {
+            exams.insertCriterion(UUID.randomUUID(), questionId, (String) criterion.get("label"),
+                (String) criterion.get("description"), (BigDecimal) criterion.get("maxScore"), ++order);
+        }
     }
 
     private static OffsetDateTime parseExamTime(String value) {

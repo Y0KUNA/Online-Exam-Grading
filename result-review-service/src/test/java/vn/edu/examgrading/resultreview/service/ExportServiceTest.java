@@ -20,6 +20,7 @@ import vn.edu.examgrading.resultreview.client.PurgeClient;
 
 /** Unit tests for {@link ExportService} (§9.4 assembly, RESULTS_EXPORT_PLAN E01). */
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class ExportServiceTest {
 
     @Mock private JdbcTemplate jdbc;

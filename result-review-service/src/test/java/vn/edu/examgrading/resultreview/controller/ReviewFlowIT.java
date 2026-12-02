@@ -31,6 +31,7 @@ import static org.mockito.Mockito.*;
  * retention_hold lifecycle and the sync-fallback status/finalize calls.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@SuppressWarnings("null")
 class ReviewFlowIT {
 
     private JdbcTemplate jdbc;

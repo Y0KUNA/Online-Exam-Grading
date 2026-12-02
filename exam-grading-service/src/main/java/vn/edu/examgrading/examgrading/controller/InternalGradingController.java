@@ -212,6 +212,24 @@ public class InternalGradingController {
     }
 
     /**
+     * Q-08 lifecycle gate: Submission checks {@code Exam.status=ACTIVE} before
+     * accepting an upload init. {@code {examId,status}}; 404 when unknown.
+     */
+    @GetMapping("/exams/{examId}/status")
+    public Map<String, Object> examStatus(@PathVariable UUID examId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature);
+        var rows = jdbc.queryForList("""
+            select exam_id as "examId", status from exam where exam_id=?
+            """, examId);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        return rows.getFirst();
+    }
+
+    /**
      * §9.4 export column map (RESULTS_EXPORT_PLAN E00): ordered question list
      * {@code {examId, questions:[{questionId,orderNo,itemCode,maxScore}]}} so
      * Result/Review can label per-question score columns Câu1…CâuN. 404 when

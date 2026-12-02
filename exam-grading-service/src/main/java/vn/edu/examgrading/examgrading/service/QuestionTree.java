@@ -29,4 +29,13 @@ final class QuestionTree {
         }
         return roots;
     }
+
+    /** Attaches each question's criteria list (may be empty) onto its tree node. */
+    @SuppressWarnings("unchecked")
+    static void attachCriteria(List<Map<String, Object>> nodes, Map<UUID, List<Map<String, Object>>> criteriaByQuestion) {
+        for (Map<String, Object> node : nodes) {
+            node.put("criteria", criteriaByQuestion.getOrDefault((UUID) node.get("questionId"), List.of()));
+            attachCriteria((List<Map<String, Object>>) node.get("children"), criteriaByQuestion);
+        }
+    }
 }

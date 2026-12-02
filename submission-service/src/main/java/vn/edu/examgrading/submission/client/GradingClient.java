@@ -34,6 +34,18 @@ public class GradingClient {
     }
 
     /**
+     * Q-08 lifecycle gate: {@code GET /internal/v1/grading/exams/{id}/status}.
+     * Upload init only proceeds while the exam is ACTIVE; a missing exam
+     * surfaces as the endpoint's 404.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> examStatus(UUID examId) {
+        String url = gradingBaseUrl + "/internal/v1/grading/exams/" + examId + "/status";
+        return restTemplate.exchange(url, HttpMethod.GET,
+            new HttpEntity<>(signedHeaders()), Map.class).getBody();
+    }
+
+    /**
      * Attempt counters for replace-file eligibility (§4.4/Q-13):
      * {@code confirmedCount > 0} blocks replacement with 409 ATTEMPTS_EXIST.
      */

@@ -22,6 +22,7 @@ import reactor.core.publisher.Mono;
  */
 @WebFluxTest(GatewaySecurityConfig.class)
 @Import(GatewaySecurityConfig.class)
+@SuppressWarnings("null")
 class GatewaySecurityConfigTest {
 
     @Autowired
@@ -107,6 +108,42 @@ class GatewaySecurityConfigTest {
         // Regression guard: only the submissions subtree was tightened.
         get("/api/v1/exams", "GRADER").exchange().expectStatus().isNotFound();
         get("/api/v1/exams", "COUNCIL").exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void examLifecycleMutations_officeOnly() {
+        // G2: PATCH /exams/{id} + POST activate/close are EXAM_OFFICE only.
+        String exam = "/api/v1/exams/" + java.util.UUID.randomUUID();
+        stubJwt("GRADER");
+        webClient.patch().uri(exam).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .header(HttpHeaders.CONTENT_TYPE, "application/json").bodyValue("{}")
+            .exchange().expectStatus().isForbidden();
+        post(exam + "/activate", "GRADER").exchange().expectStatus().isForbidden();
+        post(exam + "/close", "COUNCIL").exchange().expectStatus().isForbidden();
+        stubJwt("EXAM_OFFICE");
+        webClient.patch().uri(exam).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .header(HttpHeaders.CONTENT_TYPE, "application/json").bodyValue("{}")
+            .exchange().expectStatus().isNotFound();
+        post(exam + "/activate", "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(exam + "/close", "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void examGraderRegistry_officeOnly_allMethods() {
+        // G3: GET/POST/DELETE /exams/{id}/graders is EXAM_OFFICE only.
+        String exam = "/api/v1/exams/" + java.util.UUID.randomUUID();
+        String graders = exam + "/graders";
+        String member = graders + "/" + java.util.UUID.randomUUID();
+        get(graders, "GRADER").exchange().expectStatus().isForbidden();
+        get(graders, "COUNCIL").exchange().expectStatus().isForbidden();
+        post(graders, "GRADER").exchange().expectStatus().isForbidden();
+        webClient.delete().uri(member).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .exchange().expectStatus().isForbidden();
+        get(graders, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(graders, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        stubJwt("EXAM_OFFICE");
+        webClient.delete().uri(member).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .exchange().expectStatus().isNotFound();
     }
 
     @Test

@@ -14,6 +14,96 @@ paths:
         '201': { description: Exam draft created }
         '401': { description: Missing or invalid bearer token }
         '403': { description: Role is not EXAM_OFFICE }
+  /api/v1/exams/{examId}:
+    parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch:
+      summary: Update exam fields — only while DRAFT (§3.2, EXAM_OFFICE)
+      responses:
+        '200': { description: Updated exam projection }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: Exam not found }
+        '409': { description: EXAM_NOT_DRAFT }
+        '422': { description: Invalid grading configuration }
+  /api/v1/exams/{examId}/activate:
+    parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: DRAFT → ACTIVE; requires template + ACTIVE rubric + leaf scores = scale (§3.2, EXAM_OFFICE)
+      responses:
+        '200': { description: Exam ACTIVE }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: Exam not found }
+        '409': { description: EXAM_NOT_DRAFT }
+        '422': { description: 'EXAM_TEMPLATE_REQUIRED / EXAM_NO_ACTIVE_RUBRIC / SCORE_SCALE_MISMATCH' }
+  /api/v1/exams/{examId}/close:
+    parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: ACTIVE → CLOSED, terminal (§3.2, EXAM_OFFICE)
+      responses:
+        '200': { description: Exam CLOSED }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: Exam not found }
+        '409': { description: EXAM_NOT_ACTIVE }
+  /api/v1/exams/{examId}/graders:
+    parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      summary: List registered graders with Identity profile (EXAM_OFFICE only)
+      responses:
+        '200': { description: '{items:[{userId,username,fullName}]}' }
+        '403': { description: Role is not EXAM_OFFICE }
+    post:
+      summary: Register a grader — Identity lookup must return active GRADER (EXAM_OFFICE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties: { userId: { type: string, format: uuid } }
+      responses:
+        '201': { description: '{examId,userId,registered:true}' }
+        '403': { description: Role is not EXAM_OFFICE }
+        '422': { description: GRADER_NOT_REGISTERED }
+  /api/v1/exams/{examId}/graders/{userId}:
+    parameters:
+      - { name: examId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Unregister a grader (EXAM_OFFICE)
+      responses:
+        '200': { description: '{examId,userId,registered:false}' }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: GRADER_NOT_REGISTERED }
+  /api/v1/exams/{examId}/assignments/{assignmentId}:
+    parameters:
+      - { name: examId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: assignmentId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      summary: Cancel an assignment (§3.2, EXAM_OFFICE) — ASSIGNED|IN_PROGRESS → CANCELLED, DRAFT attempts → DISCARDED
+      responses:
+        '200': { description: '{assignmentId,status:"CANCELLED",discardedAttempts:int}' }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: ASSIGNMENT_NOT_FOUND }
+        '409': { description: 'ASSIGNMENT_NOT_OPEN:<status> / ATTEMPTS_EXIST' }
+  /api/v1/exams/{examId}/rubrics/import-docx:
+    parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Import rubric DOCX table → DRAFT rubric + scoreSuggestions (FR-004, EXAM_OFFICE)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: '{rubricId,status:"DRAFT",table:{rows:[{cells:[{text,rowspan,colspan}]}]},scoreSuggestions:[{questionOrder,maxScore,sourceText}]}'
+        '403': { description: Role is not EXAM_OFFICE }
+        '415': { description: UNSUPPORTED_MEDIA_TYPE — not a DOCX }
+        '422': { description: 'UNSUPPORTED_DOCX_TABLE / EMPTY_FILE' }
   /api/v1/exams/{examId}/submissions:
     parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
     get:

@@ -24,6 +24,7 @@ import vn.edu.examgrading.resultreview.repository.FinalResultRepository.PurgeCan
  * all-4-receipts gating, FAILED marking and per-candidate isolation.
  */
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class RetentionSchedulerTest {
 
     @Mock private FinalResultRepository finalResultRepo;

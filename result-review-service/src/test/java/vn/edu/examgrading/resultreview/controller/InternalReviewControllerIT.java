@@ -31,6 +31,7 @@ import static org.mockito.Mockito.*;
  * submission-service tests.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@SuppressWarnings("null")
 class InternalReviewControllerIT {
 
     private JdbcTemplate jdbc;

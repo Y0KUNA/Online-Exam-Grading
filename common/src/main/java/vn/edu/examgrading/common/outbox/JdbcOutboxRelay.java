@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * implementations and schedule {@link #sweep()} (e.g. via
  * {@link OutboxRelayJob}); {@link #sweep()} is also safe to call manually.
  */
+@SuppressWarnings("null")
 public class JdbcOutboxRelay {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcOutboxRelay.class);

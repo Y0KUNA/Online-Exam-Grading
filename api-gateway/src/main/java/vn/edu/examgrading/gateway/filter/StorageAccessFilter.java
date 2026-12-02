@@ -23,6 +23,7 @@ import reactor.core.publisher.Mono;
  * accidental forwarding of application credentials.
  */
 @Component
+@SuppressWarnings("null")
 public final class StorageAccessFilter implements WebFilter, Ordered {
     private static final String STORAGE_PREFIX = "/storage";
     private static final Set<String> UPLOAD_PATHS = Set.of("/storage/original", "/storage/rubrics");

@@ -27,6 +27,7 @@ import vn.edu.examgrading.examgrading.storage.RubricFileStorage;
 
 /** Owns local assignment and grading-attempt lifecycle data. */
 @Service
+@SuppressWarnings("null")
 public class AssignmentService {
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -65,10 +66,25 @@ public class AssignmentService {
         List<UUID> graders = request == null || request.graderIds() == null ? List.of() : request.graderIds();
         if (submissions.isEmpty() || graders.isEmpty()) throw new IllegalArgumentException("submissionIds and graderIds are required");
         if (new HashSet<>(submissions).size() != submissions.size() || new HashSet<>(graders).size() != graders.size()) throw new IllegalArgumentException("submissionIds and graderIds must not contain duplicates");
-        Map<String, Object> exam = jdbc.queryForMap("select cross_grading_enabled as \"crossGradingEnabled\",grader_count as \"graderCount\" from exam where exam_id=?", examId);
+        Map<String, Object> exam = jdbc.queryForMap("select cross_grading_enabled as \"crossGradingEnabled\",grader_count as \"graderCount\",status from exam where exam_id=?", examId);
+        // Q-08: bulk assignment is only allowed while the exam is ACTIVE.
+        if (!"ACTIVE".equals(exam.get("status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "EXAM_NOT_ACTIVE");
+        }
         int requiredGraders = ((Number) exam.get("graderCount")).intValue();
         boolean cross = Boolean.TRUE.equals(exam.get("crossGradingEnabled"));
         if ((cross && graders.size() != requiredGraders) || (!cross && graders.size() != 1)) throw new IllegalArgumentException("GRADER_COUNT_MISMATCH");
+        // G3/Q-B1: once an exam registers graders, bulk assign only accepts
+        // registry members; an empty registry keeps the legacy any-GRADER pool.
+        List<UUID> registered = jdbc.queryForList("select user_id from exam_grader where exam_id=?", UUID.class, examId);
+        if (!registered.isEmpty()) {
+            HashSet<UUID> allowed = new HashSet<>(registered);
+            for (UUID graderId : graders) {
+                if (!allowed.contains(graderId)) {
+                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "GRADER_NOT_REGISTERED");
+                }
+            }
+        }
 
         List<Map<String, Object>> created = new ArrayList<>();
         for (UUID submissionId : submissions) for (UUID graderId : graders) {
@@ -239,6 +255,39 @@ public class AssignmentService {
         return Map.of("discardedAttempts", discarded, "cancelledAssignments", cancelled);
     }
 
+    /**
+     * G5 / §3.2: EXAM_OFFICE hủy một assignment. Chỉ ASSIGNED|IN_PROGRESS →
+     * CANCELLED; lượt DRAFT của assignment → DISCARDED (truy vết, không xóa),
+     * lượt CONFIRMED → 409 ATTEMPTS_EXIST (dùng DISMISS/REGRADE thay thế).
+     * Không đổi trạng thái submission — bài vẫn GRADING chờ phân công lại.
+     */
+    @Transactional
+    public Map<String, Object> cancelAssignment(UUID examId, UUID assignmentId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+            "select exam_id as \"examId\", status from grading_assignment where assignment_id=?",
+            assignmentId);
+        if (rows.isEmpty() || !examId.equals(rows.get(0).get("examId"))) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "ASSIGNMENT_NOT_FOUND");
+        }
+        String status = (String) rows.get(0).get("status");
+        if (!"ASSIGNED".equals(status) && !"IN_PROGRESS".equals(status)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "ASSIGNMENT_NOT_OPEN:" + status);
+        }
+        Integer confirmed = jdbc.queryForObject(
+            "select count(*) from grading_attempt where assignment_id=? and status='CONFIRMED'",
+            Integer.class, assignmentId);
+        if (confirmed != null && confirmed > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "ATTEMPTS_EXIST");
+        }
+        int discarded = jdbc.update(
+            "update grading_attempt set status='DISCARDED' where assignment_id=? and status='DRAFT'",
+            assignmentId);
+        jdbc.update(
+            "update grading_assignment set status='CANCELLED' where assignment_id=? and status in ('ASSIGNED','IN_PROGRESS')",
+            assignmentId);
+        return Map.of("assignmentId", assignmentId, "status", "CANCELLED", "discardedAttempts", discarded);
+    }
+
     public Map<String, Object> listAssignments(UUID graderId) {
         List<Map<String, Object>> items = jdbc.queryForList("select assignment_id as \"assignmentId\",exam_id as \"examId\",submission_id as \"submissionId\",grader_id as \"graderId\",status,assigned_at as \"assignedAt\" from grading_assignment where grader_id=? order by assigned_at desc", graderId);
         // Graders only ever see the pseudonym, never candidate identity (E-08).
@@ -325,6 +374,19 @@ public class AssignmentService {
             """, attemptId);
         UUID examId = (UUID) attempt.get("examId");
         List<Map<String, Object>> questions = QuestionTree.fromRows(jdbc.queryForList("select question_id as \"questionId\",parent_question_id as \"parentQuestionId\",item_code as \"itemCode\",order_no as \"orderNo\",content,max_score as \"maxScore\",required from exam_question where exam_id=? order by order_no", examId));
+        Map<UUID, List<Map<String, Object>>> criteriaByQuestion = new java.util.LinkedHashMap<>();
+        jdbc.query("""
+            select c.question_id as "questionId", c.criterion_id as "criterionId", c.label,
+                   c.description, c.max_score as "maxScore", c.order_no as "orderNo"
+            from criterion c join exam_question q on q.question_id=c.question_id
+            where q.exam_id=? order by c.order_no
+            """, rs -> {
+            criteriaByQuestion.computeIfAbsent((UUID) rs.getObject("questionId"), k -> new ArrayList<>())
+                .add(Map.of("criterionId", rs.getObject("criterionId"), "label", rs.getString("label"),
+                    "description", rs.getString("description") == null ? "" : rs.getString("description"),
+                    "maxScore", rs.getBigDecimal("maxScore"), "orderNo", rs.getInt("orderNo")));
+        }, examId);
+        QuestionTree.attachCriteria(questions, criteriaByQuestion);
         List<Map<String, Object>> rubrics = jdbc.queryForList("select rubric_id as \"rubricId\",version,content::text as content,file_name as \"fileName\",object_key as \"objectKey\" from rubric where exam_id=? and status='ACTIVE' order by version desc limit 1", examId);
         Map<String, Object> file = submissions.anonymizedAccess((UUID) attempt.get("submissionId"));
         Map<String, Object> result = new java.util.LinkedHashMap<>();
@@ -362,6 +424,8 @@ public class AssignmentService {
         jdbc.query("select q.question_id, q.max_score from exam_question q where q.exam_id=? and not exists (select 1 from exam_question child where child.parent_question_id=q.question_id)", rs -> {
             maximums.put((UUID) rs.getObject("question_id"), rs.getBigDecimal("max_score"));
         }, examId);
+        // FR-002: criterion maxScores per question, only loaded when a breakdown is submitted.
+        Map<UUID, Map<UUID, BigDecimal>> criteriaMax = new java.util.HashMap<>();
         BigDecimal total = BigDecimal.ZERO;
         for (SaveScoresRequest.QuestionScore item : scores) {
             BigDecimal maximum = maximums.get(item.questionId());
@@ -369,13 +433,14 @@ public class AssignmentService {
             if (item.score() == null || item.score().signum() < 0 || item.score().compareTo(maximum) > 0) {
                 throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_OUT_OF_RANGE");
             }
+            String criterionScoresJson = validateCriterionScores(item, criteriaMax);
             String note = blankToNull(item.note());
             boolean needsReview = Boolean.TRUE.equals(item.needsReview());
             total = total.add(item.score());
             jdbc.update("""
-                insert into question_score(attempt_id,question_id,score,note,needs_review) values(?,?,?,?,?)
-                on conflict(attempt_id,question_id) do update set score=excluded.score,note=excluded.note,needs_review=excluded.needs_review
-                """, attemptId, item.questionId(), item.score(), note, needsReview);
+                insert into question_score(attempt_id,question_id,score,note,needs_review,criterion_scores) values(?,?,?,?,?,cast(? as jsonb))
+                on conflict(attempt_id,question_id) do update set score=excluded.score,note=excluded.note,needs_review=excluded.needs_review,criterion_scores=excluded.criterion_scores
+                """, attemptId, item.questionId(), item.score(), note, needsReview, criterionScoresJson);
             // Q-04/ADR-018: needsReview kèm note không rỗng → Result tạo/gộp
             // Review GRADER_FLAG (T14). needsReview không note chỉ là cờ hiển thị.
             // §12: outbox event commits with the QuestionScore row.
@@ -402,7 +467,8 @@ public class AssignmentService {
     public Map<String, Object> saveQuestionScore(UUID attemptId, UUID questionId, SaveQuestionScoreRequest request) {
         if (request == null) throw new IllegalArgumentException("score is required");
         Map<String, Object> result = saveScores(attemptId, new SaveScoresRequest(List.of(
-            new SaveScoresRequest.QuestionScore(questionId, request.score(), request.note(), request.needsReview()))));
+            new SaveScoresRequest.QuestionScore(questionId, request.score(), request.note(), request.needsReview(),
+                request.criterionScores()))));
         return Map.of("questionId", questionId, "score", request.score(), "note", blankToNull(request.note()),
             "needsReview", Boolean.TRUE.equals(request.needsReview()), "totalScore", result.get("totalScore"));
     }
@@ -452,6 +518,52 @@ public class AssignmentService {
         if (reasonCode != null) payload.put("reasonCode", reasonCode);
         outbox.enqueue(submissionId, "submission.status", "submission-service",
             json(payload), idempotencyKey);
+    }
+
+    /**
+     * FR-002: validates an optional criterion breakdown against the question's
+     * criteria and returns its JSON snapshot, or null when absent. Every
+     * criterionId must belong to the question, each score must stay within the
+     * criterion max, and the breakdown must sum exactly to the question score —
+     * otherwise 422 {@code CRITERIA_SUM_MISMATCH}.
+     */
+    private String validateCriterionScores(SaveScoresRequest.QuestionScore item,
+                                           Map<UUID, Map<UUID, BigDecimal>> criteriaMax) {
+        List<SaveScoresRequest.CriterionScore> breakdown = item.criterionScores();
+        if (breakdown == null || breakdown.isEmpty()) return null;
+        Map<UUID, BigDecimal> maxByCriterion = criteriaMax.computeIfAbsent(item.questionId(), qid -> {
+            Map<UUID, BigDecimal> map = new java.util.HashMap<>();
+            jdbc.query("select criterion_id, max_score from criterion where question_id=?", rs -> {
+                map.put((UUID) rs.getObject("criterion_id"), rs.getBigDecimal("max_score"));
+            }, qid);
+            return map;
+        });
+        if (maxByCriterion.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "CRITERIA_SUM_MISMATCH");
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        List<Map<String, Object>> snapshot = new ArrayList<>();
+        HashSet<UUID> seen = new HashSet<>();
+        for (SaveScoresRequest.CriterionScore cs : breakdown) {
+            if (cs == null || cs.criterionId() == null) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "CRITERIA_SUM_MISMATCH");
+            }
+            BigDecimal max = maxByCriterion.get(cs.criterionId());
+            if (max == null || !seen.add(cs.criterionId()) || cs.score() == null
+                || cs.score().signum() < 0 || cs.score().compareTo(max) > 0) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "CRITERIA_SUM_MISMATCH");
+            }
+            sum = sum.add(cs.score());
+            snapshot.add(Map.of("criterionId", cs.criterionId().toString(), "score", cs.score()));
+        }
+        if (sum.compareTo(item.score()) != 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "CRITERIA_SUM_MISMATCH");
+        }
+        try {
+            return JSON.writeValueAsString(snapshot);
+        } catch (Exception e) {
+            throw new IllegalStateException("cannot serialize criterion scores", e);
+        }
     }
 
     private static String json(Map<String, Object> map) {

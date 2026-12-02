@@ -2,7 +2,6 @@ package vn.edu.examgrading.resultreview.service;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,6 +24,7 @@ import vn.edu.examgrading.resultreview.client.PurgeClient;
  * purge_status is IN_PROGRESS or PURGED (FR-025).
  */
 @Service
+@SuppressWarnings("null")
 public class ExportService {
 
     private static final Logger log = LoggerFactory.getLogger(ExportService.class);

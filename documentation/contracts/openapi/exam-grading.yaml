@@ -92,6 +92,23 @@ paths:
         '200': { description: '{examId, questions:[...]}' }
         '403': { description: Invalid service signature or caller not in allowlist }
         '404': { description: EXAM_NOT_FOUND }
+  /internal/v1/grading/exams/{examId}/status:
+    get:
+      summary: Exam lifecycle status for the Q-08 upload gate
+      description: |
+        `{examId, status}` — Submission Service calls this before accepting an
+        upload init; only `ACTIVE` exams accept submissions. Caller:
+        `submission-service` (HMAC). 404 when the exam is unknown.
+      parameters:
+        - { name: examId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Service-Caller, in: header, required: true, schema: { type: string } }
+        - { name: X-Service-Request-Id, in: header, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Service-Timestamp, in: header, required: true, schema: { type: string, format: date-time } }
+        - { name: X-Service-Signature, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: '{examId, status}' }
+        '403': { description: INVALID_SERVICE_SIGNATURE }
+        '404': { description: NOT_FOUND }
   /internal/v1/grading/exams/{examId}/scale:
     get:
       summary: Exam score scale for SET_FINAL_SCORE validation

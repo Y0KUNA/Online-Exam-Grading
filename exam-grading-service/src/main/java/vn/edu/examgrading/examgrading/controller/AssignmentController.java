@@ -3,6 +3,7 @@ package vn.edu.examgrading.examgrading.controller;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -36,6 +37,12 @@ public class AssignmentController {
     public Map<String, Object> singleReview(@PathVariable UUID submissionId,
             @RequestBody SingleReviewAssignmentRequest request) {
         return assignments.singleReviewAssign(submissionId, request);
+    }
+
+    /** G5 / §3.2: hủy assignment — chỉ ASSIGNED|IN_PROGRESS, chặn khi có lượt CONFIRMED. */
+    @DeleteMapping("/api/v1/exams/{examId}/assignments/{assignmentId}")
+    public Map<String, Object> cancel(@PathVariable UUID examId, @PathVariable UUID assignmentId) {
+        return assignments.cancelAssignment(examId, assignmentId);
     }
 
     @GetMapping("/api/v1/grading/assignments")

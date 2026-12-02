@@ -17,6 +17,7 @@ import vn.edu.examgrading.common.security.SignedServiceRequest;
 
 /** Signed calls to exam-grading-service internal endpoints. */
 @Component
+@SuppressWarnings("null")
 public class HttpExamGradingClient implements ExamGradingClient {
 
     private static final String CALLER = "result-review-service";

@@ -51,4 +51,34 @@ public class HttpIdentityClient implements IdentityClient {
         }
         return result;
     }
+
+    @Override @SuppressWarnings("unchecked")
+    public Map<UUID, UserInfo> usersLookup(Collection<UUID> userIds) {
+        Map<UUID, UserInfo> result = new HashMap<>();
+        if (userIds == null || userIds.isEmpty()) return result;
+        Instant now = Instant.now();
+        UUID requestId = UUID.randomUUID();
+        String caller = "exam-grading-service";
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", caller);
+        headers.set("X-Service-Request-Id", requestId.toString());
+        headers.set("X-Service-Timestamp", now.toString());
+        headers.set("X-Service-Signature", HmacSigner.sign(secret, caller + "\n" + requestId + "\n" + now.toEpochMilli()));
+        Map<String, Object> body = http.exchange(baseUrl + "/internal/v1/users/lookup", HttpMethod.POST,
+            new HttpEntity<>(Map.of("userIds", userIds), headers), Map.class).getBody();
+        Object items = body == null ? null : body.get("items");
+        if (items instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> map && map.get("userId") != null) {
+                    result.put(UUID.fromString(map.get("userId").toString()), new UserInfo(
+                        UUID.fromString(map.get("userId").toString()),
+                        map.get("username") == null ? null : map.get("username").toString(),
+                        map.get("fullName") == null ? null : map.get("fullName").toString(),
+                        map.get("role") == null ? null : map.get("role").toString(),
+                        Boolean.TRUE.equals(map.get("isActive")) || "true".equals(String.valueOf(map.get("isActive")))));
+                }
+            }
+        }
+        return result;
+    }
 }

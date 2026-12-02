@@ -31,6 +31,7 @@ import static org.mockito.Mockito.*;
  * after purge, RESULTS_NOT_FINALIZED guard and format validation.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@SuppressWarnings("null")
 class ExportControllerIT {
 
     private JdbcTemplate jdbc;

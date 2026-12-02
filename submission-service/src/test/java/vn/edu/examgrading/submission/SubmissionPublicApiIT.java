@@ -143,6 +143,8 @@ class SubmissionPublicApiIT {
     @BeforeEach
     void clean() {
         Mockito.reset(identityClient, resultClient, gradingClient, rabbitTemplate);
+        // Q-08: init requires the exam to be ACTIVE; default stub approves every exam.
+        lenient().when(gradingClient.examStatus(any())).thenReturn(Map.of("status", "ACTIVE"));
         jdbc.update("delete from processing_job where submission_id in (select submission_id from submission where exam_id=?)", examId);
         jdbc.update("delete from submission_event where submission_id in (select submission_id from submission where exam_id=?)", examId);
         jdbc.update("delete from file_replacement where submission_id in (select submission_id from submission where exam_id=?)", examId);

@@ -23,6 +23,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class JdbcOutboxRelayTest {
 
     @Mock private JdbcTemplate jdbc;

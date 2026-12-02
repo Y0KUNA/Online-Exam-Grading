@@ -21,6 +21,7 @@ import vn.edu.examgrading.common.security.HmacSigner;
  * submission is already at {@code newStatus} the event counts as delivered
  * (§12 rule 3); otherwise it is a business rejection → DEAD.
  */
+@SuppressWarnings("null")
 public class SubmissionStatusOutboxRoute implements OutboxRoute {
 
     public static final String TYPE = "submission.status";

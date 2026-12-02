@@ -133,6 +133,19 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.TEMPLATE_NOT_FOUND);
         }
 
+        // 2b. Q-08: uploads are only accepted while the exam is ACTIVE.
+        Map<String, Object> examStatus;
+        try {
+            examStatus = gradingClient.examStatus(examId);
+        } catch (org.springframework.web.client.HttpClientErrorException.NotFound e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "EXAM_NOT_FOUND");
+        } catch (org.springframework.web.client.RestClientException e) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "EXAM_STATUS_UNAVAILABLE");
+        }
+        if (examStatus == null || !"ACTIVE".equals(examStatus.get("status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "EXAM_NOT_ACTIVE");
+        }
+
         // 3. Reserve the submission in UPLOADING with a deterministic, PII-free key.
         // T01: (1) insert Submission UPLOADING, commit
         UUID submissionId = UUID.randomUUID();

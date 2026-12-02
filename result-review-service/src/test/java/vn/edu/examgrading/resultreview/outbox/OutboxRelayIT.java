@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * tests; this verifies persistence, ordering, backoff/DEAD and replay.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@SuppressWarnings("null")
 class OutboxRelayIT {
 
     private JdbcTemplate jdbc;

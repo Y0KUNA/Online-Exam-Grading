@@ -17,6 +17,7 @@ import vn.edu.examgrading.common.security.HmacSigner;
  * from the event (typically containing {@code aggregateId}). 4xx responses are
  * business rejections (→ DEAD); 5xx/network failures stay retryable.
  */
+@SuppressWarnings("null")
 public class HttpPostOutboxRoute implements OutboxRoute {
 
     private final String type;

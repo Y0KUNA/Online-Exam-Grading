@@ -28,6 +28,7 @@ import vn.edu.examgrading.common.security.SignedServiceRequest;
  * A 404 is treated as DONE — the target may already have been purged.
  */
 @Component
+@SuppressWarnings("null")
 public class PurgeClient {
 
     private static final Logger log = LoggerFactory.getLogger(PurgeClient.class);
@@ -249,7 +250,8 @@ public class PurgeClient {
                 HttpMethod.POST, new HttpEntity<>(Map.of("submissionIds",
                     new java.util.ArrayList<>(submissionIds)), headers),
                 new ParameterizedTypeReference<Map<String, Object>>() { });
-            Object items = res.getBody() == null ? null : res.getBody().get("items");
+            Map<String, Object> resBody = res.getBody();
+            Object items = resBody == null ? null : resBody.get("items");
             if (items instanceof List<?> l) {
                 for (Object o : l) {
                     if (o instanceof Map<?, ?> m) {

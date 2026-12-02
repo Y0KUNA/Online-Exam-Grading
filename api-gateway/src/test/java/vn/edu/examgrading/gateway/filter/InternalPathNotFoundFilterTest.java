@@ -7,6 +7,7 @@ import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import reactor.core.publisher.Mono;
 
+@SuppressWarnings("null")
 class InternalPathNotFoundFilterTest {
     @Test void internalPathReturnsNotFound() {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/internal/v1/secret").build());

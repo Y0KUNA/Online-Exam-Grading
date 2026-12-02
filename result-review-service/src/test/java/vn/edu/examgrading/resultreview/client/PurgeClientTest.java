@@ -26,6 +26,7 @@ import vn.edu.examgrading.common.security.HmacSigner;
  * signature headers, Idempotency-Key, 404→DONE tolerance, error propagation.
  */
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class PurgeClientTest {
 
     private static final String SECRET = "test-hmac-secret";

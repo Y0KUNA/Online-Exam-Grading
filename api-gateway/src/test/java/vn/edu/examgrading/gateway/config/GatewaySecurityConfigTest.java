@@ -17,8 +17,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Role-matrix test for {@link GatewaySecurityConfig} (TICKET 06): the public
- * submission read surface must be EXAM_OFFICE-only (E-06), while graders keep
- * access to exam-scoped reads outside the submissions subtree.
+ * anonymous exam-level submission lists are visible to Council, while detailed
+ * submission data remains EXAM_OFFICE-only.
  */
 @WebFluxTest(GatewaySecurityConfig.class)
 @Import(GatewaySecurityConfig.class)
@@ -77,13 +77,33 @@ class GatewaySecurityConfigTest {
     }
 
     @Test
-    void examSubmissionsList_andSse_officeOnly() {
+    void councilCanReadAnonymousExamSubmissionList_butNotEvents() {
         String base = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/submissions";
         get(base, "GRADER").exchange().expectStatus().isForbidden();
-        get(base, "COUNCIL").exchange().expectStatus().isForbidden();
+        get(base, "COUNCIL").exchange().expectStatus().isNotFound();
         get(base, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
         get(base + "/events", "GRADER").exchange().expectStatus().isForbidden();
+        get(base + "/events", "COUNCIL").exchange().expectStatus().isForbidden();
         get(base + "/events", "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void assignmentIsCouncilOnly() {
+        String uri = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/assignments";
+        stubJwt("EXAM_OFFICE");
+        webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .exchange().expectStatus().isForbidden();
+        stubJwt("COUNCIL");
+        webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
+    void gradingOverviewIsCouncilOnly() {
+        String uri = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/grading-overview";
+        get(uri, "GRADER").exchange().expectStatus().isForbidden();
+        get(uri, "EXAM_OFFICE").exchange().expectStatus().isForbidden();
+        get(uri, "COUNCIL").exchange().expectStatus().isNotFound();
     }
 
     @Test

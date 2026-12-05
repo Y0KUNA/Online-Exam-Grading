@@ -20,6 +20,12 @@ spring:
           max-connections: 500
           acquire-timeout: 30000
       routes:
+        - id: result-review-remark
+          uri: ${RESULT_REVIEW_URL:http://localhost:8084}
+          predicates: [ 'Path=/api/v1/submissions/*/remark' ]
+        - id: result-review-finalize
+          uri: ${RESULT_REVIEW_URL:http://localhost:8084}
+          predicates: [ 'Path=/api/v1/submissions/*/finalize' ]
         - id: identity
           uri: ${IDENTITY_URL:http://localhost:8081}
           predicates: [ 'Path=/api/v1/auth/**,/api/v1/users/**,/api/v1/exams/*/candidates/**,/api/v1/exams/*/submission-bindings/**,/.well-known/jwks.json' ]

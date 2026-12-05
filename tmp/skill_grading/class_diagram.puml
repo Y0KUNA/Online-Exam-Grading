@@ -1,0 +1,112 @@
+@startuml
+title Grading Feature Class Diagram
+top to bottom direction
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor #7ECEF4
+}
+
+package "Exam Grading Service" {
+  class AssignmentController <<Controller>> {
+    +list(graderId: UUID): List<GradingAssignment>
+    +start(assignmentId: UUID): GradingAttempt
+    +context(attemptId: UUID): GradingAttempt
+    +saveScores(attemptId: UUID, scores: List<QuestionScore>): GradingAttempt
+    +confirm(attemptId: UUID): GradingAttempt
+  }
+
+  class AssignmentService <<Service>> {
+    +listAssignments(graderId: UUID): List<GradingAssignment>
+    +startAttempt(assignmentId: UUID): GradingAttempt
+    +attemptContext(attemptId: UUID): GradingAttempt
+    +saveScores(attemptId: UUID, scores: List<QuestionScore>): GradingAttempt
+    +confirmAttempt(attemptId: UUID): GradingAttempt
+  }
+
+  class GradingRepository <<Repository>> {
+    +findAssignments(graderId: UUID): List<GradingAssignment>
+    +findAttempt(assignmentId: UUID): GradingAttempt
+    +createAttempt(assignmentId: UUID): GradingAttempt
+    +markAssignmentInProgress(assignmentId: UUID): void
+    +findAttemptContext(attemptId: UUID): GradingAttempt
+    +findQuestions(examId: UUID): List<ExamQuestion>
+    +findActiveRubric(examId: UUID): Rubric
+    +upsertQuestionScore(attemptId: UUID, score: QuestionScore): void
+    +calculateAttemptTotal(attemptId: UUID): Decimal
+    +updateAttemptTotal(attemptId: UUID, totalScore: Decimal): void
+    +countLeafQuestions(examId: UUID): int
+    +countScoredQuestions(attemptId: UUID): int
+    +confirmAttempt(attemptId: UUID, totalScore: Decimal): void
+    +completeAssignment(assignmentId: UUID): void
+    +countUncompletedAssignments(submissionId: UUID): int
+  }
+
+  class SubmissionClient <<Client>> {
+    +anonymizedAccess(submissionId: UUID): String
+    +changeStatus(submissionId: UUID, newStatus: String, progress: int): void
+  }
+
+  class ReviewClient <<Client>> {
+    +attemptConfirmed(submissionId: UUID): void
+  }
+
+  class GradingAssignment <<Entity>> {
+    -assignmentId: UUID
+    -submissionId: UUID
+    -graderId: UUID
+    -status: String
+    -isRegrade: boolean
+    +GradingAssignment()
+  }
+
+  class GradingAttempt <<Entity>> {
+    -attemptId: UUID
+    -status: String
+    -totalScore: Decimal
+    -confirmedAt: Instant
+    -anonymizedFileUrl: String <<Transient>>
+    -rubricPdfAccessUrl: String <<Transient>>
+    +GradingAttempt()
+  }
+
+  class QuestionScore <<Entity>> {
+    -questionId: UUID
+    -score: Decimal
+    -note: String
+    -needsReview: boolean
+    +QuestionScore()
+  }
+
+  class ExamQuestion <<Entity>> {
+    -questionId: UUID
+    -orderNo: int
+    -content: String
+    -maxScore: Decimal
+    -required: boolean
+    +ExamQuestion()
+  }
+
+  class Rubric <<Entity>> {
+    -rubricId: UUID
+    -version: int
+    -content: String
+    -status: String
+    +Rubric()
+  }
+
+  AssignmentController ..> AssignmentService
+  AssignmentService ..> GradingRepository
+  AssignmentService ..> SubmissionClient
+  AssignmentService ..> ReviewClient
+  GradingRepository ..> GradingAssignment
+  GradingRepository ..> GradingAttempt
+  GradingRepository ..> QuestionScore
+  GradingRepository ..> ExamQuestion
+  GradingRepository ..> Rubric
+
+  GradingAssignment "1" *-- "0..*" GradingAttempt : owns >
+  GradingAttempt "1" *-- "0..*" QuestionScore : records >
+  ExamQuestion "1" -- "0..*" QuestionScore : scored by >
+}
+@enduml

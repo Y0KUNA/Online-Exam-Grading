@@ -1,0 +1,51 @@
+@startuml
+title Finalization Class Diagram
+top to bottom direction
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam class { BackgroundColor #7ECEF4 }
+package "Result Review Service" {
+class ReviewController <<Controller>> {
+  +finalize(submissionId: UUID): FinalResult
+}
+class FinalizationService <<Service>> {
+  +finalize(submissionId: UUID): FinalResult
+}
+class FinalizationRepository <<Repository>> {
+  +findCurrentResult(submissionId: UUID): FinalResult
+  +hasOpenReview(submissionId: UUID): boolean
+  +findCouncilScore(submissionId: UUID): Decimal
+  +save(result: FinalResult): FinalResult
+}
+class GradingClient <<Client>> {
+  +snapshot(submissionId: UUID): String
+}
+class SubmissionClient <<Client>> {
+  +submission(submissionId: UUID): String
+  +finalizeSubmission(submissionId: UUID, finalizedAt: Instant, retentionDeadline: Instant): void
+}
+class IdentityClient <<Client>> {
+  +getIdentity(submissionId: UUID): String
+}
+class FinalResult <<Entity>> {
+  -resultId: UUID
+  -submissionId: UUID
+  -examId: UUID
+  -candidateId: UUID
+  -candidateCode: String
+  -candidateName: String
+  -finalScore: Decimal
+  -decisionSource: String
+  -version: int
+  -finalizedAt: Instant
+  -retentionDeadline: Instant
+  +FinalResult()
+}
+ReviewController ..> FinalizationService
+FinalizationService ..> FinalizationRepository
+FinalizationService ..> GradingClient
+FinalizationService ..> SubmissionClient
+FinalizationService ..> IdentityClient
+FinalizationRepository ..> FinalResult
+}
+@enduml

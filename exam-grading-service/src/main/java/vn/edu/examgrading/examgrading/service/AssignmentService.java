@@ -14,16 +14,23 @@ import vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest;
 import vn.edu.examgrading.examgrading.dto.SaveQuestionScoreRequest;
 import vn.edu.examgrading.examgrading.dto.SaveScoresRequest;
 import vn.edu.examgrading.examgrading.client.SubmissionClient;
+import vn.edu.examgrading.examgrading.client.ReviewClient;
+import vn.edu.examgrading.examgrading.repository.JdbcAssignmentRepository;
 import vn.edu.examgrading.examgrading.storage.RubricFileStorage;
+import vn.edu.examgrading.examgrading.dto.ReviewAssignmentRequest;
 
 /** Owns local assignment and grading-attempt lifecycle data. */
 @Service
 public class AssignmentService {
     private final JdbcTemplate jdbc;
+    private final JdbcAssignmentRepository assignmentRepository;
     private final SubmissionClient submissions;
     private final RubricFileStorage rubricFiles;
+    private final ReviewClient reviews;
     @Autowired
-    public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions, RubricFileStorage rubricFiles) { this.jdbc = jdbc; this.submissions = submissions; this.rubricFiles = rubricFiles; }
+    public AssignmentService(JdbcTemplate jdbc, JdbcAssignmentRepository assignmentRepository, SubmissionClient submissions, RubricFileStorage rubricFiles, ReviewClient reviews) { this.jdbc = jdbc; this.assignmentRepository = assignmentRepository; this.submissions = submissions; this.rubricFiles = rubricFiles; this.reviews = reviews; }
+    public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions, RubricFileStorage rubricFiles, ReviewClient reviews) { this(jdbc, new JdbcAssignmentRepository(jdbc), submissions, rubricFiles, reviews); }
+    public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions, RubricFileStorage rubricFiles) { this(jdbc, new JdbcAssignmentRepository(jdbc), submissions, rubricFiles, null); }
     /** Compatibility constructor for focused tests that do not use rubric PDFs. */
     public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions) { this(jdbc, submissions, null); }
 
@@ -33,7 +40,7 @@ public class AssignmentService {
         List<UUID> graders = request == null || request.graderIds() == null ? List.of() : request.graderIds();
         if (submissions.isEmpty() || graders.isEmpty()) throw new IllegalArgumentException("submissionIds and graderIds are required");
         if (new HashSet<>(submissions).size() != submissions.size() || new HashSet<>(graders).size() != graders.size()) throw new IllegalArgumentException("submissionIds and graderIds must not contain duplicates");
-        Map<String, Object> exam = jdbc.queryForMap("select cross_grading_enabled as \"crossGradingEnabled\",grader_count as \"graderCount\" from exam where exam_id=?", examId);
+        Map<String, Object> exam = assignmentRepository.findGradingConfiguration(examId);
         int requiredGraders = ((Number) exam.get("graderCount")).intValue();
         boolean cross = Boolean.TRUE.equals(exam.get("crossGradingEnabled"));
         if ((cross && graders.size() != requiredGraders) || (!cross && graders.size() != 1)) throw new IllegalArgumentException("GRADER_COUNT_MISMATCH");
@@ -41,7 +48,7 @@ public class AssignmentService {
         List<Map<String, Object>> created = new ArrayList<>();
         for (UUID submissionId : submissions) for (UUID graderId : graders) {
             UUID assignmentId = UUID.randomUUID();
-            jdbc.update("insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status) values(?,?,?,?, 'ASSIGNED')", assignmentId, examId, submissionId, graderId);
+            assignmentRepository.insertBulkAssignment(assignmentId, examId, submissionId, graderId);
             created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId, "graderId", graderId, "status", "ASSIGNED"));
         }
         // Submission owns the status rendered by the Exam Office. The internal
@@ -50,6 +57,23 @@ public class AssignmentService {
             this.submissions.changeStatus(submissionId, "GRADING", 0);
         }
         return Map.of("created", created);
+    }
+
+    /** Creates the one-off, auditable assignment authorized by a REMARK/GRADER_FLAG review. */
+    @Transactional
+    public Map<String, Object> assignReview(UUID submissionId, ReviewAssignmentRequest request) {
+        if (request == null || request.graderId() == null || request.reviewId() == null
+                || !"SINGLE_REVIEW".equals(request.mode())) {
+            throw new IllegalArgumentException("graderId, reviewId and mode SINGLE_REVIEW are required");
+        }
+        if (reviews == null) throw new IllegalStateException("REVIEW_SERVICE_UNAVAILABLE");
+        reviews.requireRegradeAuthorization(request.reviewId(), submissionId);
+        UUID assignmentId = UUID.randomUUID();
+        int inserted = assignmentRepository.insertReviewAssignment(assignmentId, submissionId, request.graderId(), request.reviewId());
+        if (inserted == 0) throw new IllegalArgumentException("submission has no grading context");
+        submissions.changeStatus(submissionId, "GRADING", 0);
+        return Map.of("assignmentId", assignmentId, "submissionId", submissionId, "graderId", request.graderId(),
+            "reviewId", request.reviewId(), "isRegrade", true, "status", "ASSIGNED");
     }
 
     /**
@@ -83,12 +107,56 @@ public class AssignmentService {
         return Map.of("items", jdbc.queryForList("select assignment_id as \"assignmentId\",exam_id as \"examId\",submission_id as \"submissionId\",grader_id as \"graderId\",status,assigned_at as \"assignedAt\" from grading_assignment where grader_id=? order by assigned_at desc", graderId));
     }
 
+    /**
+     * Returns scores keyed only by submission id. Candidate and grader identity
+     * are deliberately absent so this projection is safe for the Council UI.
+     */
+    public Map<String, Object> councilOverview(UUID examId) {
+        List<Map<String, Object>> items = jdbc.queryForList("""
+            with ranked_attempts as (
+                select a.submission_id, t.total_score,
+                       row_number() over (partition by a.submission_id order by t.confirmed_at, t.attempt_id) as grader_no
+                from grading_assignment a
+                join grading_attempt t on t.assignment_id = a.assignment_id
+                where a.exam_id = ? and t.status = 'CONFIRMED' and coalesce(t.is_regrade, false) = false
+            )
+            select a.submission_id as "submissionId",
+                   count(distinct a.assignment_id) filter (where a.status = 'COMPLETED') as "completedGraderCount",
+                   count(distinct a.assignment_id) filter (where a.status in ('ASSIGNED', 'IN_PROGRESS')) as "pendingGraderCount",
+                   max(r.total_score) filter (where r.grader_no = 1) as "graderOneScore",
+                   max(r.total_score) filter (where r.grader_no = 2) as "graderTwoScore"
+            from grading_assignment a
+            left join ranked_attempts r on r.submission_id = a.submission_id
+            where a.exam_id = ? and coalesce(a.is_regrade, false) = false
+            group by a.submission_id
+            order by a.submission_id
+            """, examId, examId);
+        return Map.of("items", items);
+    }
+
+    /** Lets the assigned grader pause a paper and ask Council to review an issue. */
+    @Transactional
+    public Map<String, Object> reportIssue(UUID attemptId, String reason) {
+        if (reason == null || reason.isBlank()) throw new IllegalArgumentException("reason is required");
+        if (reviews == null) throw new IllegalStateException("REVIEW_SERVICE_UNAVAILABLE");
+        Map<String, Object> attempt = jdbc.queryForMap("""
+            select a.submission_id as "submissionId", a.exam_id as "examId", a.grader_id as "graderId", t.status
+            from grading_attempt t join grading_assignment a on a.assignment_id=t.assignment_id where t.attempt_id=?
+            """, attemptId);
+        if (!"DRAFT".equals(attempt.get("status")) && !"CONFIRMED".equals(attempt.get("status"))) {
+            throw new IllegalArgumentException("ATTEMPT_NOT_REPORTABLE");
+        }
+        reviews.openGraderFlag((UUID) attempt.get("submissionId"), (UUID) attempt.get("examId"),
+            (UUID) attempt.get("graderId"), reason.trim());
+        return Map.of("attemptId", attemptId, "status", "REVIEW_REQUIRED");
+    }
+
     @Transactional
     public Map<String, Object> startAttempt(UUID assignmentId) {
         List<Map<String, Object>> existing = jdbc.queryForList("select attempt_id as \"attemptId\",assignment_id as \"assignmentId\",status from grading_attempt where assignment_id=? order by confirmed_at desc nulls first", assignmentId);
         if (!existing.isEmpty()) return existing.getFirst();
         UUID attemptId = UUID.randomUUID();
-        if (jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status) select ?,assignment_id,'DRAFT' from grading_assignment where assignment_id=?", attemptId, assignmentId) == 0) throw new IllegalArgumentException("assignment not found");
+        if (jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,is_regrade) select ?,assignment_id,'DRAFT',is_regrade from grading_assignment where assignment_id=?", attemptId, assignmentId) == 0) throw new IllegalArgumentException("assignment not found");
         jdbc.update("update grading_assignment set status='IN_PROGRESS' where assignment_id=? and status='ASSIGNED'", assignmentId);
         return Map.of("attemptId", attemptId, "assignmentId", assignmentId, "status", "DRAFT");
     }
@@ -129,6 +197,16 @@ public class AssignmentService {
             result.put("rubricPdfAccessUrl", ticket.url()); result.put("rubricFileAccessExpiresAt", ticket.expiresAt());
         }
         return result;
+    }
+
+    /** Anonymous document/rubric context for a Council review; never exposes grader or candidate identity. */
+    public Map<String, Object> councilReviewContext(UUID submissionId) {
+        UUID attemptId = jdbc.queryForObject("""
+            select t.attempt_id from grading_attempt t join grading_assignment a on a.assignment_id=t.assignment_id
+            where a.submission_id=? and t.status='CONFIRMED' order by t.confirmed_at limit 1
+            """, UUID.class, submissionId);
+        if (attemptId == null) throw new IllegalArgumentException("NO_CONFIRMED_ATTEMPT");
+        return attemptContext(attemptId);
     }
 
     @Transactional
@@ -188,6 +266,11 @@ public class AssignmentService {
         BigDecimal total = jdbc.queryForObject("select coalesce(sum(score), 0) from question_score where attempt_id=?", BigDecimal.class, attemptId);
         jdbc.update("update grading_attempt set total_score=?,status='CONFIRMED',confirmed_at=now() where attempt_id=?", total, attemptId);
         jdbc.update("update grading_assignment set status='COMPLETED' where assignment_id=?", attempt.get("assignmentId"));
+        if (Boolean.TRUE.equals(attempt.get("isRegrade"))) {
+            if (reviews == null) throw new IllegalStateException("REVIEW_SERVICE_UNAVAILABLE");
+            reviews.regradeConfirmed((UUID) attempt.get("reviewId"), (UUID) attempt.get("submissionId"), attemptId);
+            return Map.of("attemptId", attemptId, "status", "CONFIRMED", "totalScore", total, "isRegrade", true);
+        }
         UUID submissionId = (UUID) attempt.get("submissionId");
         Integer remaining = jdbc.queryForObject("""
             select count(*) from grading_assignment
@@ -202,13 +285,17 @@ public class AssignmentService {
             submissions.changeStatus(submissionId, "GRADING", 0);
             submissions.changeStatus(submissionId, "COMPLETED", 100);
         }
+        // Review service owns the cross-grading comparison and opens a Council
+        // review only when the configured threshold is exceeded.
+        if (reviews != null) reviews.attemptConfirmed(submissionId);
         return Map.of("attemptId", attemptId, "status", "CONFIRMED", "totalScore", total);
     }
 
     private Map<String, Object> attemptForUpdate(UUID attemptId) {
         List<Map<String, Object>> attempts = jdbc.queryForList("""
             select ga.attempt_id as \"attemptId\", ga.assignment_id as \"assignmentId\", ga.status,
-                   a.exam_id as \"examId\", a.submission_id as \"submissionId\" from grading_attempt ga
+                   ga.is_regrade as \"isRegrade\", a.exam_id as \"examId\", a.submission_id as \"submissionId\",
+                   a.review_id as \"reviewId\" from grading_attempt ga
             join grading_assignment a on a.assignment_id=ga.assignment_id where ga.attempt_id=? for update
             """, attemptId);
         if (attempts.isEmpty()) throw new IllegalArgumentException("attempt not found");

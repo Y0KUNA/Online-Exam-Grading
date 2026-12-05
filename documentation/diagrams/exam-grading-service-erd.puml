@@ -1,0 +1,98 @@
+@startuml ExamGradingServiceERD
+title Exam Grading Service — Physical ERD
+hide circle
+skinparam linetype ortho
+skinparam classAttributeIconSize 0
+
+entity "exam" as exam {
+  * exam_id : uuid <<PK>>
+  --
+  exam_code : varchar(40) <<UQ>>
+  name : varchar(255)
+  subject : varchar(255)
+  exam_time : timestamptz?
+  grade_level : varchar(120)?
+  scale : numeric(6,2)
+  cross_grading_enabled : boolean
+  grader_count : integer
+  difference_threshold : numeric(6,2)
+  status : varchar(24)
+  template_id : uuid <<external ref>>
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "exam_question" as question {
+  * question_id : uuid <<PK>>
+  --
+  exam_id : uuid <<FK>>
+  parent_question_id : uuid? <<FK>>
+  item_code : varchar(40)
+  order_no : integer
+  content : text
+  max_score : numeric(6,2)
+  required : boolean
+}
+
+entity "exam_grader" as exam_grader {
+  * exam_id : uuid <<PK, FK>>
+  * user_id : uuid <<PK, external ref>>
+}
+
+entity "rubric" as rubric {
+  * rubric_id : uuid <<PK>>
+  --
+  exam_id : uuid <<FK>>
+  content : jsonb
+  status : varchar(16)
+  version : integer
+  file_name : varchar(255)?
+  object_key : varchar(512)? <<UQ>>
+  file_size_bytes : bigint?
+  content_type : varchar(100)?
+  upload_expires_at : timestamptz?
+  created_at : timestamptz
+}
+
+entity "grading_assignment" as assignment {
+  * assignment_id : uuid <<PK>>
+  --
+  exam_id : uuid <<FK>>
+  submission_id : uuid <<external ref>>
+  grader_id : uuid <<external ref>>
+  status : varchar(24)
+  assigned_at : timestamptz
+}
+
+entity "grading_attempt" as attempt {
+  * attempt_id : uuid <<PK>>
+  --
+  assignment_id : uuid <<FK>>
+  total_score : numeric(6,2)?
+  status : varchar(24)
+  confirmed_at : timestamptz?
+}
+
+entity "question_score" as score {
+  * attempt_id : uuid <<PK, FK>>
+  * question_id : uuid <<PK, FK>>
+  --
+  score : numeric(6,2)
+  note : text?
+  needs_review : boolean
+}
+
+exam ||--o{ question : exam_id
+question ||--o{ question : parent_question_id
+exam ||--o{ exam_grader : exam_id
+exam ||--o{ rubric : exam_id
+exam ||--o{ assignment : exam_id
+assignment ||--o{ attempt : assignment_id
+attempt ||--o{ score : attempt_id
+question ||--o{ score : question_id
+
+note bottom
+  Omitted shared tables: audit_log, idempotency_record.
+  template_id, user_id, submission_id and grader_id are cross-service logical references.
+end note
+@enduml

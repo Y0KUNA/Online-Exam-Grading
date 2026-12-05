@@ -40,6 +40,11 @@ const toAssignedPapers = (items) => items.map((item) => ({
   totalScore: item.totalScore,
 }));
 
+const withCouncilScores = (submissions, overview) => {
+  const scoreBySubmission = new Map(toItems(overview).map((item) => [item.submissionId, item]));
+  return submissions.map((submission) => ({ ...submission, ...(scoreBySubmission.get(submission.submissionId) ?? {}) }));
+};
+
 export default function useExamWorkspace() {
   const [authToken, setAuthToken] = useState(() => sessionStorage.getItem(TOKEN_KEY));
   const [role, setRole] = useState(() => {
@@ -103,6 +108,25 @@ export default function useExamWorkspace() {
         setApiError("");
         return;
       }
+      if (role === "council") {
+        const enriched = await Promise.all(examList.map(async (exam) => {
+          const [reviewPayload, submissionItems] = await Promise.all([
+            reviewApi.listReviews(exam.examId, { signal: aborter.signal }),
+            listAllSubmissions(exam.examId, { signal: aborter.signal }),
+          ]);
+          const reviewItems = toItems(reviewPayload);
+          return {
+            ...exam,
+            submittedCount: submissionItems.length,
+            gradedCount: submissionItems.filter((item) => item.status === "COMPLETED").length,
+            reviewCount: reviewItems.filter((item) => item.status !== "RESOLVED").length,
+          };
+        }));
+        setExamItems(enriched);
+        setSelectedExamId((current) => current ?? enriched[0]?.examId ?? null);
+        setApiError("");
+        return;
+      }
       const enriched = await Promise.all(examList.map(async (exam) => {
         const calls = [listAllSubmissions(exam.examId, { signal: aborter.signal }), reviewApi.listReviews(exam.examId)];
         if (role === "office") calls.unshift(examApi.listCandidates(exam.examId));
@@ -154,6 +178,21 @@ export default function useExamWorkspace() {
         })
         .catch((cause) => {
           if (cause.name !== "AbortError") setApiError("Không thể tải danh sách bài được phân công.");
+        });
+      return () => aborter.abort();
+    }
+    if (role === "council") {
+      Promise.all([
+        listAllSubmissions(selectedExamId, { signal: aborter.signal }),
+        gradingApi.councilOverview(selectedExamId, { signal: aborter.signal }),
+        reviewApi.listReviews(selectedExamId, { signal: aborter.signal }),
+      ])
+        .then(([submissionItems, overview, reviewPayload]) => {
+          setSubmissions(withCouncilScores(submissionItems, overview));
+          setReviews(toItems(reviewPayload));
+        })
+        .catch((cause) => {
+          if (cause.name !== "AbortError") setApiError("Không thể tải danh sách review.");
         });
       return () => aborter.abort();
     }

@@ -1,0 +1,86 @@
+1. Giám khảo mở danh sách bài được giao trên Web Client.
+2. Web Client gọi phương thức list(graderId) của lớp AssignmentController.
+3. AssignmentController gọi phương thức listAssignments(graderId) của lớp AssignmentService.
+4. AssignmentService gọi phương thức findAssignments(graderId) của lớp GradingRepository.
+5. GradingRepository gọi constructor GradingAssignment() của lớp GradingAssignment.
+6. Lớp GradingAssignment thực thi constructor và đóng gói thông tin phân công.
+7. Lớp GradingAssignment trả đối tượng GradingAssignment cho GradingRepository.
+8. GradingRepository trả List<GradingAssignment> cho AssignmentService.
+9. AssignmentService trả List<GradingAssignment> cho AssignmentController.
+10. AssignmentController trả List<GradingAssignment> cho Web Client.
+11. Web Client hiển thị danh sách bài được giao cho Giám khảo.
+12. Giám khảo chọn một phân công chấm trên Web Client.
+13. Web Client gọi phương thức start(assignmentId) của lớp AssignmentController.
+14. AssignmentController gọi phương thức startAttempt(assignmentId) của lớp AssignmentService.
+15. AssignmentService gọi phương thức findAttempt(assignmentId) của lớp GradingRepository.
+16. GradingRepository trả null cho AssignmentService khi chưa có lượt chấm.
+17. AssignmentService gọi phương thức createAttempt(assignmentId) của lớp GradingRepository.
+18. GradingRepository gọi constructor GradingAttempt() của lớp GradingAttempt.
+19. Lớp GradingAttempt thực thi constructor và đặt trạng thái DRAFT.
+20. Lớp GradingAttempt trả đối tượng GradingAttempt cho GradingRepository.
+21. GradingRepository trả GradingAttempt cho AssignmentService.
+22. AssignmentService gọi phương thức markAssignmentInProgress(assignmentId) của lớp GradingRepository.
+23. GradingRepository trả void cho AssignmentService.
+24. AssignmentService trả GradingAttempt cho AssignmentController.
+25. AssignmentController trả GradingAttempt cho Web Client.
+26. Web Client gọi phương thức context(attemptId) của lớp AssignmentController.
+27. AssignmentController gọi phương thức attemptContext(attemptId) của lớp AssignmentService.
+28. AssignmentService gọi phương thức findAttemptContext(attemptId) của lớp GradingRepository.
+29. GradingRepository trả GradingAttempt cho AssignmentService.
+30. AssignmentService gọi phương thức findQuestions(examId) của lớp GradingRepository.
+31. GradingRepository gọi constructor ExamQuestion() của lớp ExamQuestion.
+32. Lớp ExamQuestion thực thi constructor và đóng gói câu hỏi.
+33. Lớp ExamQuestion trả đối tượng ExamQuestion cho GradingRepository.
+34. GradingRepository trả List<ExamQuestion> cho AssignmentService.
+35. AssignmentService gọi phương thức findActiveRubric(examId) của lớp GradingRepository.
+36. GradingRepository gọi constructor Rubric() của lớp Rubric.
+37. Lớp Rubric thực thi constructor và đóng gói rubric.
+38. Lớp Rubric trả đối tượng Rubric cho GradingRepository.
+39. GradingRepository trả Rubric cho AssignmentService.
+40. AssignmentService gọi phương thức anonymizedAccess(submissionId) của lớp SubmissionClient.
+41. SubmissionClient gọi REST tới Submission Service để lấy đường dẫn tạm của tệp ẩn danh.
+42. SubmissionClient trả String cho AssignmentService.
+43. AssignmentService trả GradingAttempt kèm tệp ẩn danh, câu hỏi và rubric cho AssignmentController.
+44. AssignmentController trả GradingAttempt cho Web Client.
+45. Web Client hiển thị ngữ cảnh chấm bài cho Giám khảo.
+46. Giám khảo nhập điểm và chọn lưu trên Web Client.
+47. Web Client gọi phương thức saveScores(attemptId, scores) của lớp AssignmentController.
+48. AssignmentController gọi phương thức saveScores(attemptId, scores) của lớp AssignmentService.
+49. AssignmentService gọi constructor QuestionScore() của lớp QuestionScore.
+50. Lớp QuestionScore thực thi constructor và đóng gói điểm, ghi chú và cờ cần xem xét.
+51. Lớp QuestionScore trả đối tượng QuestionScore cho AssignmentService.
+52. AssignmentService gọi phương thức upsertQuestionScore(attemptId, score) của lớp GradingRepository.
+53. GradingRepository trả void cho AssignmentService.
+54. AssignmentService gọi phương thức calculateAttemptTotal(attemptId) của lớp GradingRepository.
+55. GradingRepository trả Decimal cho AssignmentService.
+56. AssignmentService gọi phương thức updateAttemptTotal(attemptId, totalScore) của lớp GradingRepository.
+57. GradingRepository trả void cho AssignmentService.
+58. AssignmentService trả GradingAttempt cho AssignmentController.
+59. AssignmentController trả GradingAttempt cho Web Client.
+60. Giám khảo chọn xác nhận hoàn tất trên Web Client.
+61. Web Client gọi phương thức confirm(attemptId) của lớp AssignmentController.
+62. AssignmentController gọi phương thức confirmAttempt(attemptId) của lớp AssignmentService.
+63. AssignmentService gọi phương thức countLeafQuestions(examId) của lớp GradingRepository.
+64. GradingRepository trả int cho AssignmentService.
+65. AssignmentService gọi phương thức countScoredQuestions(attemptId) của lớp GradingRepository.
+66. GradingRepository trả int cho AssignmentService.
+67. AssignmentService gọi phương thức calculateAttemptTotal(attemptId) của lớp GradingRepository.
+68. GradingRepository trả Decimal cho AssignmentService.
+69. AssignmentService gọi phương thức confirmAttempt(attemptId, totalScore) của lớp GradingRepository.
+70. GradingRepository trả void cho AssignmentService.
+71. AssignmentService gọi phương thức completeAssignment(assignmentId) của lớp GradingRepository.
+72. GradingRepository trả void cho AssignmentService.
+73. AssignmentService gọi phương thức countUncompletedAssignments(submissionId) của lớp GradingRepository.
+74. GradingRepository trả int cho AssignmentService.
+75. AssignmentService gọi phương thức changeStatus(submissionId, GRADING, 0) của lớp SubmissionClient.
+76. SubmissionClient gọi REST tới Submission Service để cập nhật trạng thái.
+77. SubmissionClient trả void cho AssignmentService.
+78. AssignmentService gọi phương thức changeStatus(submissionId, COMPLETED, 100) của lớp SubmissionClient.
+79. SubmissionClient gọi REST tới Submission Service để cập nhật trạng thái.
+80. SubmissionClient trả void cho AssignmentService.
+81. AssignmentService gọi phương thức attemptConfirmed(submissionId) của lớp ReviewClient.
+82. ReviewClient gọi REST tới Result Review Service để thông báo lượt chấm đã xác nhận.
+83. ReviewClient trả void cho AssignmentService.
+84. AssignmentService trả GradingAttempt cho AssignmentController.
+85. AssignmentController trả GradingAttempt cho Web Client.
+86. Web Client hiển thị kết quả xác nhận cho Giám khảo.

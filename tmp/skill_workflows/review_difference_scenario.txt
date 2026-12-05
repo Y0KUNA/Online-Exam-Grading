@@ -1,0 +1,18 @@
+1. Exam Grading Service thong bao mot luot cham da duoc xac nhan.
+2. Exam Grading Service goi attemptConfirmed(submissionId) cua InternalReviewController.
+3. InternalReviewController goi evaluateAfterAttemptConfirmed(submissionId) cua ReviewWorkflowService.
+4. ReviewWorkflowService goi snapshot(submissionId) cua ExamGradingClient.
+5. ExamGradingClient goi REST toi Exam Grading Service de lay diem da xac nhan.
+6. ExamGradingClient tra String cho ReviewWorkflowService.
+7. ReviewWorkflowService goi findOpen(submissionId) cua ReviewRepository khi chenh lech vuot nguong.
+8. ReviewRepository tra Review cho ReviewWorkflowService.
+9. ReviewWorkflowService goi constructor Review() cua Review.
+10. Review thuc thi constructor va dat reasonType SCORE_DIFFERENCE.
+11. Review tra Review cho ReviewWorkflowService.
+12. ReviewWorkflowService goi save(review) cua ReviewRepository.
+13. ReviewRepository tra Review cho ReviewWorkflowService.
+14. ReviewWorkflowService goi changeStatus(submissionId, REVIEW_REQUIRED) cua SubmissionReviewClient.
+15. SubmissionReviewClient goi REST toi Submission Service de cap nhat trang thai.
+16. SubmissionReviewClient tra void cho ReviewWorkflowService.
+17. ReviewWorkflowService tra void cho InternalReviewController.
+18. InternalReviewController tra void cho Exam Grading Service.

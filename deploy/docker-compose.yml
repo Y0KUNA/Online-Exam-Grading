@@ -41,6 +41,7 @@ services:
   postgres-result-review:
     image: postgres:17
     environment:
+      
       POSTGRES_DB: result_review_db
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -143,6 +144,10 @@ services:
       LOGIN_LOCK_MINUTES: ${LOGIN_LOCK_MINUTES}
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD}
+      BOOTSTRAP_OFFICE_NAME: ${BOOTSTRAP_OFFICE_NAME}
+      BOOTSTRAP_COUNCIL_USERNAME: ${BOOTSTRAP_COUNCIL_USERNAME}
+      BOOTSTRAP_COUNCIL_PASSWORD: ${BOOTSTRAP_COUNCIL_PASSWORD}
+      BOOTSTRAP_COUNCIL_NAME: ${BOOTSTRAP_COUNCIL_NAME}
       IDENTITY_HMAC_SECRET: ${IDENTITY_HMAC_SECRET}
     depends_on:
       postgres-identity: { condition: service_healthy }
@@ -205,6 +210,10 @@ services:
       dockerfile: Dockerfile
       args: { SERVICE: result-review-service }
     environment:
+      EXAM_GRADING_SERVICE_URL: http://exam-grading-service:8083
+      SUBMISSION_SERVICE_URL: http://submission-service:8082
+      IDENTITY_SERVICE_URL: http://identity-service:8081
+      IDENTITY_HMAC_SECRET: ${IDENTITY_HMAC_SECRET}
       DB_URL: jdbc:postgresql://postgres-result-review:5432/result_review_db
       DB_USER: ${POSTGRES_USER}
       DB_PASSWORD: ${POSTGRES_PASSWORD}

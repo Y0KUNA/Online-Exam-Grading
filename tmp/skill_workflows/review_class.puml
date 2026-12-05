@@ -1,0 +1,42 @@
+@startuml
+title Issue Reporting Class Diagram
+top to bottom direction
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam class { BackgroundColor #7ECEF4 }
+package "Result Review Service" {
+class InternalReviewController <<Controller>> {
+  +graderFlag(submissionId: UUID, examId: UUID, graderId: UUID, reason: String): Review
+  +attemptConfirmed(submissionId: UUID): void
+}
+class ReviewWorkflowService <<Service>> {
+  +openGraderFlag(submissionId: UUID, examId: UUID, graderId: UUID, reason: String): Review
+  +evaluateAfterAttemptConfirmed(submissionId: UUID): void
+}
+class ReviewRepository <<Repository>> {
+  +findOpen(submissionId: UUID): Review
+  +save(review: Review): Review
+}
+class ExamGradingClient <<Client>> {
+  +snapshot(submissionId: UUID): String
+}
+class SubmissionReviewClient <<Client>> {
+  +changeStatus(submissionId: UUID, newStatus: String): void
+}
+class Review <<Entity>> {
+  -reviewId: UUID
+  -submissionId: UUID
+  -examId: UUID
+  -reasonType: String
+  -reason: String
+  -status: String
+  -previousStatus: String
+  +Review()
+}
+InternalReviewController ..> ReviewWorkflowService
+ReviewWorkflowService ..> ReviewRepository
+ReviewWorkflowService ..> ExamGradingClient
+ReviewWorkflowService ..> SubmissionReviewClient
+ReviewRepository ..> Review
+}
+@enduml

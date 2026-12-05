@@ -1,0 +1,34 @@
+1. Phòng khảo thí chọn chốt điểm trên Web Client.
+2. Web Client gọi finalize() của ReviewController.
+3. ReviewController gọi finalize() của FinalizationService.
+4. FinalizationService gọi submission() của SubmissionClient.
+5. SubmissionClient gọi REST tới Submission Service để lấy trạng thái bài thi.
+6. SubmissionClient trả trạng thái cho FinalizationService.
+7. FinalizationService gọi findCurrentResult() của FinalizationRepository.
+8. FinalizationRepository truy vấn cơ sở dữ liệu để tìm kết quả hiện hành.
+9. FinalizationRepository trả null cho FinalizationService vì chưa có kết quả hiện hành.
+10. FinalizationService gọi hasOpenReview() của FinalizationRepository.
+11. FinalizationRepository truy vấn cơ sở dữ liệu để kiểm tra review đang mở.
+12. FinalizationRepository trả boolean cho FinalizationService.
+13. FinalizationService gọi snapshot() của GradingClient.
+14. GradingClient gọi REST tới Exam Grading Service để lấy điểm đã xác nhận.
+15. GradingClient trả dữ liệu điểm cho FinalizationService.
+16. FinalizationService gọi findCouncilScore() của FinalizationRepository.
+17. FinalizationRepository truy vấn cơ sở dữ liệu để tìm điểm quyết định của Hội đồng.
+18. FinalizationRepository trả Decimal cho FinalizationService.
+19. FinalizationService tính điểm cuối.
+20. FinalizationService gọi getIdentity() của IdentityClient.
+21. IdentityClient gọi REST tới Identity Service để lấy danh tính thí sinh theo bài thi.
+22. IdentityClient trả thông tin danh tính cho FinalizationService.
+23. FinalizationService gọi FinalResult() của FinalResult.
+24. FinalResult thực thi constructor và đóng gói danh tính, điểm cuối, nguồn điểm và hạn lưu trữ.
+25. FinalResult trả FinalResult cho FinalizationService.
+26. FinalizationService gọi save() của FinalizationRepository.
+27. FinalizationRepository ghi FinalResult vào cơ sở dữ liệu.
+28. FinalizationRepository trả FinalResult cho FinalizationService.
+29. FinalizationService gọi finalizeSubmission() của SubmissionClient.
+30. SubmissionClient gọi REST tới Submission Service để chuyển bài thi sang FINALIZED.
+31. SubmissionClient trả void cho FinalizationService.
+32. FinalizationService trả FinalResult cho ReviewController.
+33. ReviewController trả FinalResult cho Web Client.
+34. Web Client hiển thị kết quả đã ghép phách cho Phòng khảo thí.

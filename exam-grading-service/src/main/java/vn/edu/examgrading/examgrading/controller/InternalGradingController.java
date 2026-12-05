@@ -23,6 +23,7 @@ import vn.edu.examgrading.examgrading.service.AssignmentService;
 public class InternalGradingController {
 
     private static final Set<String> CALLERS = Set.of("submission-service");
+    private static final Set<String> SNAPSHOT_CALLERS = Set.of("result-review-service");
     /** §9.3: only result-review-service orchestrates retention purge. */
     private static final Set<String> PURGE_CALLERS = Set.of("result-review-service");
     private static final java.util.UUID SERVICE_ACTOR = new java.util.UUID(0L, 0L);
@@ -57,6 +58,58 @@ public class InternalGradingController {
               (select count(*) from grading_assignment
                 where submission_id = ? and status in ('ASSIGNED','IN_PROGRESS')) as "openAssignmentCount"
             """, submissionId, submissionId, submissionId);
+    }
+
+    /**
+     * Anonymous scoring projection used only by Result/Review to compare
+     * confirmed marks and calculate a final score. Grader identities are never
+     * included in this service-to-service response.
+     */
+    @GetMapping("/submissions/{submissionId}/snapshot")
+    public Map<String, Object> snapshot(@PathVariable UUID submissionId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        var rows = jdbc.queryForList("""
+            select a.exam_id as "examId", e.scale, e.cross_grading_enabled as "crossGradingEnabled",
+                   e.grader_count as "graderCount", e.difference_threshold as "differenceThreshold",
+                   t.attempt_id as "attemptId", t.total_score as "totalScore", t.is_regrade as "isRegrade"
+            from grading_assignment a join exam e on e.exam_id=a.exam_id
+            left join grading_attempt t on t.assignment_id=a.assignment_id and t.status='CONFIRMED'
+            where a.submission_id=? order by t.confirmed_at nulls last
+            """, submissionId);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "GRADING_CONTEXT_NOT_FOUND");
+        Map<String, Object> first = rows.getFirst();
+        var attempts = rows.stream().filter(r -> r.get("attemptId") != null).map(r -> {
+            Map<String, Object> attempt = new java.util.LinkedHashMap<>();
+            attempt.put("attemptId", r.get("attemptId")); attempt.put("totalScore", r.get("totalScore"));
+            attempt.put("isRegrade", r.get("isRegrade")); attempt.put("scores", new java.util.ArrayList<>());
+            return attempt;
+        }).toList();
+        Map<UUID, Map<String, Object>> byAttempt = new java.util.HashMap<>();
+        for (Map<String, Object> attempt : attempts) byAttempt.put((UUID) attempt.get("attemptId"), attempt);
+        jdbc.query("""
+            select t.attempt_id, qs.question_id, qs.score from grading_attempt t
+            join grading_assignment a on a.assignment_id=t.assignment_id join question_score qs on qs.attempt_id=t.attempt_id
+            where a.submission_id=? and t.status='CONFIRMED' and t.is_regrade=false order by t.confirmed_at, qs.question_id
+            """, rs -> {
+                Map<String, Object> attempt = byAttempt.get(rs.getObject("attempt_id", UUID.class));
+                if (attempt != null) {
+                    @SuppressWarnings("unchecked") java.util.List<Map<String, Object>> scores = (java.util.List<Map<String, Object>>) attempt.get("scores");
+                    scores.add(Map.of("questionId", rs.getObject("question_id", UUID.class), "score", rs.getBigDecimal("score")));
+                }
+            }, submissionId);
+        return Map.of("submissionId", submissionId, "examId", first.get("examId"), "scale", first.get("scale"),
+            "crossGradingEnabled", first.get("crossGradingEnabled"), "graderCount", first.get("graderCount"),
+            "differenceThreshold", first.get("differenceThreshold"), "attempts", attempts);
+    }
+
+    @GetMapping("/submissions/{submissionId}/council-context")
+    public Map<String, Object> councilContext(@PathVariable UUID submissionId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        return assignmentService.councilReviewContext(submissionId);
     }
 
     /**

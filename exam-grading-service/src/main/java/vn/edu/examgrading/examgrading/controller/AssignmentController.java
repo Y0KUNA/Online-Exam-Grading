@@ -13,9 +13,10 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest;
 import vn.edu.examgrading.examgrading.dto.SaveQuestionScoreRequest;
 import vn.edu.examgrading.examgrading.dto.SaveScoresRequest;
+import vn.edu.examgrading.examgrading.dto.ReviewAssignmentRequest;
 import vn.edu.examgrading.examgrading.service.AssignmentService;
 
-/** APIs for the exam office to distribute work and for graders to open it. */
+/** APIs for Council to distribute work and for graders to open it. */
 @RestController
 public class AssignmentController {
     private final AssignmentService assignments;
@@ -25,8 +26,19 @@ public class AssignmentController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> bulk(@PathVariable UUID examId, @RequestBody BulkAssignmentRequest request) { return assignments.bulkAssign(examId, request); }
 
+    @PostMapping("/api/v1/submissions/{submissionId}/assignments")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> assignReview(@PathVariable UUID submissionId,
+            @RequestBody ReviewAssignmentRequest request) {
+        return assignments.assignReview(submissionId, request);
+    }
+
     @GetMapping("/api/v1/grading/assignments")
     public Map<String, Object> list(@RequestParam UUID graderId) { return assignments.listAssignments(graderId); }
+
+    /** Anonymous per-paper score projection used by the Council exam workspace. */
+    @GetMapping("/api/v1/exams/{examId}/grading-overview")
+    public Map<String, Object> overview(@PathVariable UUID examId) { return assignments.councilOverview(examId); }
 
     @PostMapping("/api/v1/grading/assignments/{assignmentId}/attempts")
     @ResponseStatus(HttpStatus.CREATED)
@@ -51,4 +63,10 @@ public class AssignmentController {
 
     @PostMapping("/api/v1/grading/attempts/{attemptId}/confirm")
     public Map<String, Object> confirm(@PathVariable UUID attemptId) { return assignments.confirmAttempt(attemptId); }
+
+    @PostMapping("/api/v1/grading/attempts/{attemptId}/review")
+    public Map<String, Object> reportIssue(@PathVariable UUID attemptId, @RequestBody Map<String, Object> body) {
+        Object reason = body.get("reason");
+        return assignments.reportIssue(attemptId, reason == null ? null : reason.toString());
+    }
 }

@@ -124,14 +124,21 @@ public class IdentityAuthService {
         );
     }
     @Transactional
-    public void bootstrap(String username, String password) {
+    public void bootstrapExamOffice(String username, String password, String fullName) {
+        bootstrap(username, password, fullName, UserRole.EXAM_OFFICE);
+    }
+
+    @Transactional
+    public void bootstrapCouncil(String username, String password, String fullName) {
+        bootstrap(username, password, fullName, UserRole.COUNCIL);
+    }
+
+    private void bootstrap(String username, String password, String fullName, UserRole role) {
         if (username == null || username.isBlank() || password == null || password.length() < 8
-            || users.countByRoleAndActiveTrue(UserRole.EXAM_OFFICE) > 0) {
-            return;
-        }
-        users.save(
-            new UserAccount(username.trim(), passwordEncoder.encode(password), username.trim(), null, UserRole.EXAM_OFFICE, true)
-        );
+            || users.countByRoleAndActiveTrue(role) > 0) return;
+        String normalizedName = blankToNull(fullName);
+        users.save(new UserAccount(username.trim(), passwordEncoder.encode(password),
+            normalizedName == null ? username.trim() : normalizedName, null, role, true));
     }
     @Transactional
     public void changePassword(@NonNull UUID id, String currentPassword, String newPassword) {

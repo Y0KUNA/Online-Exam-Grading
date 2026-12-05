@@ -1,0 +1,73 @@
+@startuml
+title Finalization Sequence Diagram
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+actor ExamOffice
+boundary WebClient
+control ReviewController
+control FinalizationService
+database FinalizationRepository
+control GradingClient
+control SubmissionClient
+control IdentityClient
+entity FinalResult
+ExamOffice -> WebClient : 1. Chọn chốt điểm
+activate WebClient
+WebClient -> ReviewController : 2. finalize()
+activate ReviewController
+ReviewController -> FinalizationService : 3. finalize()
+activate FinalizationService
+FinalizationService -> SubmissionClient : 4. submission()
+activate SubmissionClient
+SubmissionClient -> SubmissionClient : 5. submission()
+SubmissionClient --> FinalizationService : 6. String
+deactivate SubmissionClient
+FinalizationService -> FinalizationRepository : 7. findCurrentResult()
+activate FinalizationRepository
+FinalizationRepository -> FinalizationRepository : 8. findCurrentResult()
+FinalizationRepository --> FinalizationService : 9. null
+deactivate FinalizationRepository
+FinalizationService -> FinalizationRepository : 10. hasOpenReview()
+activate FinalizationRepository
+FinalizationRepository -> FinalizationRepository : 11. hasOpenReview()
+FinalizationRepository --> FinalizationService : 12. boolean
+deactivate FinalizationRepository
+FinalizationService -> GradingClient : 13. snapshot()
+activate GradingClient
+GradingClient -> GradingClient : 14. snapshot()
+GradingClient --> FinalizationService : 15. String
+deactivate GradingClient
+FinalizationService -> FinalizationRepository : 16. findCouncilScore()
+activate FinalizationRepository
+FinalizationRepository -> FinalizationRepository : 17. findCouncilScore()
+FinalizationRepository --> FinalizationService : 18. Decimal
+deactivate FinalizationRepository
+FinalizationService -> FinalizationService : 19. finalize()
+FinalizationService -> IdentityClient : 20. getIdentity()
+activate IdentityClient
+IdentityClient -> IdentityClient : 21. getIdentity()
+IdentityClient --> FinalizationService : 22. String
+deactivate IdentityClient
+FinalizationService -> FinalResult : 23. FinalResult()
+activate FinalResult
+FinalResult -> FinalResult : 24. FinalResult()
+FinalResult --> FinalizationService : 25. FinalResult
+deactivate FinalResult
+FinalizationService -> FinalizationRepository : 26. save()
+activate FinalizationRepository
+FinalizationRepository -> FinalizationRepository : 27. save()
+FinalizationRepository --> FinalizationService : 28. FinalResult
+deactivate FinalizationRepository
+FinalizationService -> SubmissionClient : 29. finalizeSubmission()
+activate SubmissionClient
+SubmissionClient -> SubmissionClient : 30. finalizeSubmission()
+SubmissionClient --> FinalizationService : 31. void
+deactivate SubmissionClient
+FinalizationService --> ReviewController : 32. FinalResult
+deactivate FinalizationService
+ReviewController --> WebClient : 33. FinalResult
+deactivate ReviewController
+WebClient --> ExamOffice : 34. Hiển thị kết quả đã ghép phách
+deactivate WebClient
+@enduml

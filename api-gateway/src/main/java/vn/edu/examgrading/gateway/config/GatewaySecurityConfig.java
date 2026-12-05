@@ -32,10 +32,15 @@ public class GatewaySecurityConfig {
                 .pathMatchers(HttpMethod.POST, "/api/v1/grading/**").hasRole("GRADER")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/results/**").hasRole("EXAM_OFFICE")
                 .pathMatchers("/api/v1/exams/*/candidates/**").hasRole("EXAM_OFFICE")
-                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions", "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
+                // Council receives the anonymous exam-level projection only.  Keep
+                // all submission detail, file and event routes office-only below.
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions").hasAnyRole("EXAM_OFFICE", "COUNCIL")
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/grading-overview").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/**").hasAnyRole("EXAM_OFFICE", "GRADER", "COUNCIL")
                 .pathMatchers(HttpMethod.POST, "/api/v1/reviews/*/decision", "/api/v1/reviews/*/council-decision").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
+                .pathMatchers(HttpMethod.POST, "/api/v1/exams/*/assignments", "/api/v1/exams/*/assignments/bulk").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.POST, "/api/v1/exams/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
                 .pathMatchers(HttpMethod.PUT, "/api/v1/grading/**").hasRole("GRADER")
                 .pathMatchers(HttpMethod.PUT, "/api/v1/exams/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")

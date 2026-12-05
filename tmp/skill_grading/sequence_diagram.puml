@@ -1,0 +1,106 @@
+@startuml
+title Grading Feature Sequence Diagram
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+
+actor Grader
+boundary "Web Client" as WebClient
+control AssignmentController
+control AssignmentService
+database GradingRepository
+control SubmissionClient
+control ReviewClient
+entity GradingAssignment
+entity GradingAttempt
+entity ExamQuestion
+entity Rubric
+entity QuestionScore
+
+Grader -> WebClient : 1. openAssignedPapers()
+WebClient -> AssignmentController : 2. list(graderId)
+AssignmentController -> AssignmentService : 3. listAssignments(graderId)
+AssignmentService -> GradingRepository : 4. findAssignments(graderId)
+GradingRepository -> GradingAssignment : 5. GradingAssignment()
+GradingAssignment -> GradingAssignment : 6. GradingAssignment()
+GradingAssignment --> GradingRepository : 7. GradingAssignment
+GradingRepository --> AssignmentService : 8. List<GradingAssignment>
+AssignmentService --> AssignmentController : 9. List<GradingAssignment>
+AssignmentController --> WebClient : 10. List<GradingAssignment>
+WebClient --> Grader : 11. showAssignedPapers()
+Grader -> WebClient : 12. selectAssignment()
+WebClient -> AssignmentController : 13. start(assignmentId)
+AssignmentController -> AssignmentService : 14. startAttempt(assignmentId)
+AssignmentService -> GradingRepository : 15. findAttempt(assignmentId)
+GradingRepository --> AssignmentService : 16. null
+AssignmentService -> GradingRepository : 17. createAttempt(assignmentId)
+GradingRepository -> GradingAttempt : 18. GradingAttempt()
+GradingAttempt -> GradingAttempt : 19. GradingAttempt()
+GradingAttempt --> GradingRepository : 20. GradingAttempt
+GradingRepository --> AssignmentService : 21. GradingAttempt
+AssignmentService -> GradingRepository : 22. markAssignmentInProgress(assignmentId)
+GradingRepository --> AssignmentService : 23. void
+AssignmentService --> AssignmentController : 24. GradingAttempt
+AssignmentController --> WebClient : 25. GradingAttempt
+WebClient -> AssignmentController : 26. context(attemptId)
+AssignmentController -> AssignmentService : 27. attemptContext(attemptId)
+AssignmentService -> GradingRepository : 28. findAttemptContext(attemptId)
+GradingRepository --> AssignmentService : 29. GradingAttempt
+AssignmentService -> GradingRepository : 30. findQuestions(examId)
+GradingRepository -> ExamQuestion : 31. ExamQuestion()
+ExamQuestion -> ExamQuestion : 32. ExamQuestion()
+ExamQuestion --> GradingRepository : 33. ExamQuestion
+GradingRepository --> AssignmentService : 34. List<ExamQuestion>
+AssignmentService -> GradingRepository : 35. findActiveRubric(examId)
+GradingRepository -> Rubric : 36. Rubric()
+Rubric -> Rubric : 37. Rubric()
+Rubric --> GradingRepository : 38. Rubric
+GradingRepository --> AssignmentService : 39. Rubric
+AssignmentService -> SubmissionClient : 40. anonymizedAccess(submissionId)
+SubmissionClient -> SubmissionClient : 41. anonymizedAccess(submissionId)
+SubmissionClient --> AssignmentService : 42. String
+AssignmentService --> AssignmentController : 43. GradingAttempt
+AssignmentController --> WebClient : 44. GradingAttempt
+WebClient --> Grader : 45. showGradingContext()
+Grader -> WebClient : 46. enterScores()
+WebClient -> AssignmentController : 47. saveScores(attemptId, scores)
+AssignmentController -> AssignmentService : 48. saveScores(attemptId, scores)
+AssignmentService -> QuestionScore : 49. QuestionScore()
+QuestionScore -> QuestionScore : 50. QuestionScore()
+QuestionScore --> AssignmentService : 51. QuestionScore
+AssignmentService -> GradingRepository : 52. upsertQuestionScore(attemptId, score)
+GradingRepository --> AssignmentService : 53. void
+AssignmentService -> GradingRepository : 54. calculateAttemptTotal(attemptId)
+GradingRepository --> AssignmentService : 55. Decimal
+AssignmentService -> GradingRepository : 56. updateAttemptTotal(attemptId, totalScore)
+GradingRepository --> AssignmentService : 57. void
+AssignmentService --> AssignmentController : 58. GradingAttempt
+AssignmentController --> WebClient : 59. GradingAttempt
+Grader -> WebClient : 60. confirmGrading()
+WebClient -> AssignmentController : 61. confirm(attemptId)
+AssignmentController -> AssignmentService : 62. confirmAttempt(attemptId)
+AssignmentService -> GradingRepository : 63. countLeafQuestions(examId)
+GradingRepository --> AssignmentService : 64. int
+AssignmentService -> GradingRepository : 65. countScoredQuestions(attemptId)
+GradingRepository --> AssignmentService : 66. int
+AssignmentService -> GradingRepository : 67. calculateAttemptTotal(attemptId)
+GradingRepository --> AssignmentService : 68. Decimal
+AssignmentService -> GradingRepository : 69. confirmAttempt(attemptId, totalScore)
+GradingRepository --> AssignmentService : 70. void
+AssignmentService -> GradingRepository : 71. completeAssignment(assignmentId)
+GradingRepository --> AssignmentService : 72. void
+AssignmentService -> GradingRepository : 73. countUncompletedAssignments(submissionId)
+GradingRepository --> AssignmentService : 74. int
+AssignmentService -> SubmissionClient : 75. changeStatus(submissionId, GRADING, 0)
+SubmissionClient -> SubmissionClient : 76. changeStatus(submissionId, GRADING, 0)
+SubmissionClient --> AssignmentService : 77. void
+AssignmentService -> SubmissionClient : 78. changeStatus(submissionId, COMPLETED, 100)
+SubmissionClient -> SubmissionClient : 79. changeStatus(submissionId, COMPLETED, 100)
+SubmissionClient --> AssignmentService : 80. void
+AssignmentService -> ReviewClient : 81. attemptConfirmed(submissionId)
+ReviewClient -> ReviewClient : 82. attemptConfirmed(submissionId)
+ReviewClient --> AssignmentService : 83. void
+AssignmentService --> AssignmentController : 84. GradingAttempt
+AssignmentController --> WebClient : 85. GradingAttempt
+WebClient --> Grader : 86. showConfirmation()
+@enduml

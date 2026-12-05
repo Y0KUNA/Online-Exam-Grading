@@ -1,0 +1,31 @@
+@startuml
+title Score Difference Detection Sequence Diagram
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+actor ExamGradingService
+control InternalReviewController
+control ReviewWorkflowService
+database ReviewRepository
+control ExamGradingClient
+control SubmissionReviewClient
+entity Review
+ExamGradingService -> ExamGradingService : 1. confirmAttempt()
+ExamGradingService -> InternalReviewController : 2. attemptConfirmed(submissionId)
+InternalReviewController -> ReviewWorkflowService : 3. evaluateAfterAttemptConfirmed(submissionId)
+ReviewWorkflowService -> ExamGradingClient : 4. snapshot(submissionId)
+ExamGradingClient -> ExamGradingClient : 5. snapshot(submissionId)
+ExamGradingClient --> ReviewWorkflowService : 6. String
+ReviewWorkflowService -> ReviewRepository : 7. findOpen(submissionId)
+ReviewRepository --> ReviewWorkflowService : 8. Review
+ReviewWorkflowService -> Review : 9. Review()
+Review -> Review : 10. Review()
+Review --> ReviewWorkflowService : 11. Review
+ReviewWorkflowService -> ReviewRepository : 12. save(review)
+ReviewRepository --> ReviewWorkflowService : 13. Review
+ReviewWorkflowService -> SubmissionReviewClient : 14. changeStatus(submissionId, REVIEW_REQUIRED)
+SubmissionReviewClient -> SubmissionReviewClient : 15. changeStatus(submissionId, REVIEW_REQUIRED)
+SubmissionReviewClient --> ReviewWorkflowService : 16. void
+ReviewWorkflowService --> InternalReviewController : 17. void
+InternalReviewController --> ExamGradingService : 18. void
+@enduml

@@ -1,0 +1,63 @@
+@startuml ResultReviewServiceERD
+title Result & Review Service — Physical ERD
+hide circle
+skinparam linetype ortho
+skinparam classAttributeIconSize 0
+
+entity "review" as review {
+  * review_id : uuid <<PK>>
+  --
+  submission_id : uuid <<external ref>>
+  exam_id : uuid <<external ref>>
+  reason_type : varchar(32)
+  reason : text
+  status : varchar(32)
+  technical_code : varchar(64)?
+  detail : jsonb?
+  opened_at : timestamptz
+  resolved_at : timestamptz?
+  version : integer
+}
+
+entity "review_note" as note {
+  * note_id : uuid <<PK>>
+  --
+  review_id : uuid <<FK>>
+  grader_id : uuid? <<external ref>>
+  note : text
+  created_at : timestamptz
+}
+
+entity "council_decision" as decision {
+  * decision_id : uuid <<PK>>
+  --
+  review_id : uuid <<FK, UQ>>
+  decision_type : varchar(32)
+  final_score : numeric(6,2)?
+  reason : text
+  decided_at : timestamptz
+}
+
+entity "final_result" as result {
+  * result_id : uuid <<PK>>
+  --
+  submission_id : uuid? <<external ref>>
+  exam_id : uuid <<external ref>>
+  final_score : numeric(6,2)
+  decision_source : varchar(32)
+  version : integer
+  is_current : boolean
+  finalized_at : timestamptz
+  retention_deadline : timestamptz
+  retention_hold : boolean
+  purge_status : varchar(20)
+}
+
+review ||--o{ note : review_id
+review ||--o| decision : review_id
+
+note bottom
+  Omitted shared tables: audit_log, idempotency_record.
+  submission_id, exam_id and grader_id are cross-service logical references.
+end note
+@enduml

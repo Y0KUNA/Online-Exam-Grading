@@ -1,0 +1,103 @@
+@startuml SubmissionServiceERD
+title Submission Service — Physical ERD
+hide circle
+skinparam linetype ortho
+skinparam classAttributeIconSize 0
+
+entity "paper_template" as template {
+  * template_id : uuid <<PK>>
+  --
+  name : varchar(160)
+  page_width : numeric(8,2)
+  page_height : numeric(8,2)
+  mask : jsonb
+  active : boolean
+  description : varchar(500)?
+  source_pdf : bytea?
+  source_file_name : varchar(255)?
+  created_at : timestamptz
+}
+
+entity "submission" as submission {
+  * submission_id : uuid <<PK>>
+  --
+  exam_id : uuid <<external ref>>
+  template_id : uuid <<external ref>>
+  status : varchar(32)
+  current_file_version : integer
+  progress : smallint
+  upload_expires_at : timestamptz?
+  declared_file_size_bytes : bigint?
+  object_key : varchar(512)?
+  file_size_bytes : bigint?
+  page_count : smallint?
+  failure_code : varchar(80)?
+  binding_released : boolean
+  finalized_at : timestamptz?
+  retention_deadline : timestamptz?
+  updated_at : timestamptz
+  version : integer
+}
+
+entity "exam_file" as exam_file {
+  * file_id : uuid <<PK>>
+  --
+  submission_id : uuid <<FK>>
+  type : varchar(16)
+  version : integer
+  size_bytes : bigint?
+  sha256 : varchar(64)?
+  is_current : boolean
+  object_key : varchar(512)?
+  created_at : timestamptz
+}
+
+entity "processing_job" as job {
+  * job_id : uuid <<PK>>
+  --
+  submission_id : uuid <<FK>>
+  step : varchar(16)
+  file_version : integer
+  status : varchar(16)
+  attempt : integer
+  force : boolean
+  overwrite : boolean
+  template_id : uuid?
+  error_code : varchar(80)?
+  error_detail : text?
+  next_retry_at : timestamptz?
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "submission_event" as event {
+  * event_id : bigserial <<PK>>
+  --
+  submission_id : uuid <<FK>>
+  exam_id : uuid <<external ref>>
+  status : varchar(32)
+  progress : smallint
+  created_at : timestamptz
+}
+
+entity "submission_outbox" as outbox {
+  * event_id : uuid <<PK>>
+  --
+  message_type : varchar(16)
+  payload : jsonb
+  status : varchar(16)
+  attempt : smallint
+  last_error : text?
+  created_at : timestamptz
+  sent_at : timestamptz?
+}
+
+submission ||--o{ exam_file : submission_id
+submission ||--o{ job : submission_id
+submission ||--o{ event : submission_id
+
+note bottom
+  Omitted shared tables: audit_log, idempotency_record.
+  exam_id and template_id are cross-service logical references.
+end note
+@enduml

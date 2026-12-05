@@ -23,6 +23,11 @@ public class HttpExamGradingClient implements ExamGradingClient {
     }
 
     @Override
+    public Map<String, Object> exam(UUID examId) {
+        return get("/internal/v1/grading/exams/" + examId + "/summary");
+    }
+
+    @Override
     @SuppressWarnings("unchecked")
     public Map<String, Object> snapshot(UUID submissionId) {
         return get("/internal/v1/grading/submissions/" + submissionId + "/snapshot");

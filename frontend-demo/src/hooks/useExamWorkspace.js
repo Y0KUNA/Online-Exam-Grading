@@ -59,6 +59,7 @@ export default function useExamWorkspace() {
   const [examItems, setExamItems] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [reviews, setReviews] = useState([]);
+  const [results, setResults] = useState([]);
   const [apiError, setApiError] = useState("");
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -174,7 +175,7 @@ export default function useExamWorkspace() {
         .then((payload) => {
           const assignedPapers = toAssignedPapers(toItems(payload));
           setSubmissions(assignedPapers.filter((paper) => paper.examId === selectedExamId));
-          setReviews([]);
+          setReviews([]); setResults([]);
         })
         .catch((cause) => {
           if (cause.name !== "AbortError") setApiError("Không thể tải danh sách bài được phân công.");
@@ -189,7 +190,7 @@ export default function useExamWorkspace() {
       ])
         .then(([submissionItems, overview, reviewPayload]) => {
           setSubmissions(withCouncilScores(submissionItems, overview));
-          setReviews(toItems(reviewPayload));
+          setReviews(toItems(reviewPayload)); setResults([]);
         })
         .catch((cause) => {
           if (cause.name !== "AbortError") setApiError("Không thể tải danh sách review.");
@@ -199,10 +200,12 @@ export default function useExamWorkspace() {
     Promise.all([
       listAllSubmissions(selectedExamId, { signal: aborter.signal }),
       reviewApi.listReviews(selectedExamId, { signal: aborter.signal }),
+      examApi.listResults(selectedExamId, { signal: aborter.signal }),
     ])
-      .then(([nextSubmissions, nextReviews]) => {
+      .then(([nextSubmissions, nextReviews, nextResults]) => {
         setSubmissions(toItems(nextSubmissions));
         setReviews(toItems(nextReviews));
+        setResults(toItems(nextResults));
       })
       .catch((cause) => {
         if (cause.name !== "AbortError") setApiError("Một số dữ liệu chi tiết chưa tải được từ API.");
@@ -284,7 +287,7 @@ export default function useExamWorkspace() {
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `ket-qua-${examId}.csv`;
+      link.download = `ket-qua-${examId}.xlsx`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (cause) { setApiError(cause.message); }
@@ -302,7 +305,7 @@ export default function useExamWorkspace() {
 
   return {
     authToken, authReady, role, page, creating, configuring, selectedExamId, exams, selectedExam,
-    submissions, reviews, templates, apiError, loading, revision, user,
+    submissions, reviews, results, templates, apiError, loading, revision, user,
     login, logout, createExam, exportResults, createTemplate, deleteTemplate,
     registerGrader: authApi.registerGrader,
     openExam: (examId, destination = "exam") => { setSelectedExamId(examId); setPage(destination); },

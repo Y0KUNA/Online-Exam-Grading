@@ -1,4 +1,4 @@
-import { API_BASE_URL, ApiError, request, upload } from "./client";
+import { API_BASE_URL, ApiError, getStoredToken, request, upload } from "./client";
 
 export const DEFAULT_PAPER_TEMPLATE_ID = "0a809b8a-4b10-4b64-9305-000000000001";
 
@@ -83,9 +83,11 @@ export const examApi = {
   ),
   listCandidates: (examId, options) => request(`/api/v1/exams/${examId}/candidates`, options),
   listSubmissionBindings: (examId, options) => request(`/api/v1/exams/${examId}/submission-bindings`, options),
-  exportResults: async (examId, options = {}) => {
+  listResults: (examId, options) => request(`/api/v1/exams/${examId}/results`, options),
+  exportResults: async (examId, { token = getStoredToken(), signal } = {}) => {
     const response = await fetch(`${API_BASE_URL}/api/v1/exams/${examId}/results/export`, {
-      headers: options.token ? { Authorization: `Bearer ${options.token}` } : {},
+      signal,
+      headers: { Accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     if (!response.ok) throw new ApiError("Không thể xuất kết quả", response.status);
     return response.blob();

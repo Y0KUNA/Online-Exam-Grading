@@ -99,6 +99,17 @@ class GatewaySecurityConfigTest {
     }
 
     @Test
+    void reviewAssignmentIsCouncilOnly() {
+        String uri = "/api/v1/submissions/" + java.util.UUID.randomUUID() + "/assignments";
+        stubJwt("EXAM_OFFICE");
+        webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .exchange().expectStatus().isForbidden();
+        stubJwt("COUNCIL");
+        webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
+            .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
     void gradingOverviewIsCouncilOnly() {
         String uri = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/grading-overview";
         get(uri, "GRADER").exchange().expectStatus().isForbidden();

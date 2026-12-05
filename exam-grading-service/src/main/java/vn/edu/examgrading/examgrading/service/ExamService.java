@@ -36,7 +36,6 @@ public class ExamService {
     public Map<String, Object> create(CreateExamRequest request) {
         String name = required(request.name(), "name");
         String subject = required(request.subject(), "subject");
-        if (request.templateId() == null) throw new IllegalArgumentException("templateId is required");
         boolean crossGrading = request.crossGradingEnabled() != null && request.crossGradingEnabled();
         int graderCount = request.graderCount() == null ? 1 : request.graderCount();
         BigDecimal threshold = request.differenceThreshold() == null ? BigDecimal.ZERO : request.differenceThreshold();

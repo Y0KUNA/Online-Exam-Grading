@@ -104,6 +104,19 @@ public class InternalGradingController {
             "differenceThreshold", first.get("differenceThreshold"), "attempts", attempts);
     }
 
+    /** Metadata used to label an Office-only result export. */
+    @GetMapping("/exams/{examId}/summary")
+    public Map<String, Object> examSummary(@PathVariable UUID examId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        return jdbc.queryForMap("""
+            select exam_id as "examId", exam_code as "examCode", name, subject,
+                   exam_time as "examTime", grade_level as "gradeLevel", scale
+            from exam where exam_id=?
+            """, examId);
+    }
+
     @GetMapping("/submissions/{submissionId}/council-context")
     public Map<String, Object> councilContext(@PathVariable UUID submissionId,
         @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,

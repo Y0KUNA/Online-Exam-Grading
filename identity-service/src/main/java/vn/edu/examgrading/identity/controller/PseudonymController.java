@@ -3,6 +3,7 @@ package vn.edu.examgrading.identity.controller;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,6 +32,8 @@ public class PseudonymController {
         Set.of("submission-service", "exam-grading-service", "result-review-service");
     /** §9.4: only Result/Review orchestrates retention purge. */
     private static final Set<String> PURGE_CALLERS = Set.of("result-review-service");
+    /** Candidate PII is released to the result export only after the Office request reaches Result/Review. */
+    private static final Set<String> RESULT_EXPORT_CALLERS = Set.of("result-review-service");
 
     private final JdbcTemplate jdbcTemplate;
     private final SubmissionBindingRepository bindingRepository;
@@ -173,6 +176,30 @@ public class PseudonymController {
         ), submissionId).stream().findFirst()
             .map(ResponseEntity::ok)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "BINDING_NOT_FOUND"));
+    }
+
+    /**
+     * Returns the roster and its active submission binding for an Office result
+     * export. This is deliberately service-to-service; it is never routed via
+     * the Gateway and must carry a short-lived HMAC signature.
+     */
+    @GetMapping("/exams/{examId}/export-candidates")
+    public Map<String, Object> exportCandidates(@PathVariable UUID examId,
+            @RequestHeader("X-Service-Caller") String caller,
+            @RequestHeader("X-Service-Request-Id") UUID requestId,
+            @RequestHeader("X-Service-Timestamp") Instant timestamp,
+            @RequestHeader("X-Service-Signature") String signature) {
+        verifyServiceSignature(caller, requestId, timestamp, signature, RESULT_EXPORT_CALLERS);
+        return Map.of("items", jdbcTemplate.queryForList("""
+            select c.candidate_id as "candidateId", c.candidate_number as "candidateNumber",
+                   c.full_name as "fullName", c.class_name as "className",
+                   b.submission_id as "submissionId"
+            from candidate c
+            left join submission_binding b on b.candidate_id=c.candidate_id
+                and b.exam_id=c.exam_id and b.status='ACTIVE'
+            where c.exam_id=?
+            order by c.candidate_number
+            """, examId));
     }
 
     /**

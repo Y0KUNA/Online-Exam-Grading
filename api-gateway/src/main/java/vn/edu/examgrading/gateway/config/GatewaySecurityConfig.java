@@ -32,19 +32,26 @@ public class GatewaySecurityConfig {
                 .pathMatchers(HttpMethod.POST, "/api/v1/grading/**").hasRole("GRADER")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/results/**").hasRole("EXAM_OFFICE")
                 .pathMatchers("/api/v1/exams/*/candidates/**").hasRole("EXAM_OFFICE")
-                // Council receives the anonymous exam-level projection only.  Keep
-                // all submission detail, file and event routes office-only below.
+                // G3: grader registry is EXAM_OFFICE-only for every method.
+                .pathMatchers("/api/v1/exams/*/graders", "/api/v1/exams/*/graders/**").hasRole("EXAM_OFFICE")
+                // Council may view the anonymous exam-level list only; submission
+                // details remain restricted to the exam office.
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions").hasAnyRole("EXAM_OFFICE", "COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/grading-overview").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/**").hasAnyRole("EXAM_OFFICE", "GRADER", "COUNCIL")
                 .pathMatchers(HttpMethod.POST, "/api/v1/reviews/*/decision", "/api/v1/reviews/*/council-decision").hasRole("COUNCIL")
+                .pathMatchers(HttpMethod.POST, "/api/v1/reviews/*/withdraw").hasRole("EXAM_OFFICE")
+                // R05: GRADER flag bài được phân công; REMARK vẫn bị cấm ở service layer.
+                .pathMatchers(HttpMethod.POST, "/api/v1/submissions/*/reviews").hasAnyRole("GRADER", "EXAM_OFFICE")
                 .pathMatchers(HttpMethod.GET, "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
-                .pathMatchers(HttpMethod.POST, "/api/v1/exams/*/assignments", "/api/v1/exams/*/assignments/bulk").hasRole("COUNCIL")
-                .pathMatchers(HttpMethod.POST, "/api/v1/submissions/*/assignments").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.POST, "/api/v1/exams/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
+                // PUT /grading/** chỉ có endpoint chấm điểm của GRADER — rule này phải
+                // đứng trước rule EXAM_OFFICE gộp, nếu không GRADER bị 403.
                 .pathMatchers(HttpMethod.PUT, "/api/v1/grading/**").hasRole("GRADER")
                 .pathMatchers(HttpMethod.PUT, "/api/v1/exams/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
+                .pathMatchers(HttpMethod.PATCH, "/api/v1/exams/**").hasRole("EXAM_OFFICE")
+                .pathMatchers(HttpMethod.DELETE, "/api/v1/exams/**", "/api/v1/submissions/**").hasRole("EXAM_OFFICE")
                 .anyExchange().authenticated())
             .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(new ReactiveJwtAuthenticationConverterAdapter(converter)))).build();
     }

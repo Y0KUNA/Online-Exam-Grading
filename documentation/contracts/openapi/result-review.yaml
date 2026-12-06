@@ -1,0 +1,228 @@
+openapi: 3.0.3
+info:
+  title: Online Exam Grading Result & Review Service
+  version: 1.0.0
+  description: |
+    Public contract of result-review-service (spec 05 "Review, finalization và
+    export APIs" + spec 10 §9.2/§9.5). Routes qua Gateway; internal
+    `/internal/v1/**` endpoints không lộ ra ngoài.
+paths:
+  /api/v1/reviews:
+    get:
+      summary: Review list (EXAM_OFFICE/COUNCIL)
+      description: |
+        Filter `examId`, `status`, `reasonType`; cursor pagination
+        (`limit` default 50, max 200); unclosed reviews first. Không trả danh
+        tính thí sinh. GRADER nhận 403.
+      parameters:
+        - { name: examId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [OPEN, ACTION_AUTHORIZED, RESOLVED] } }
+        - { name: reasonType, in: query, schema: { type: string, enum: [ANONYMIZATION, GRADER_FLAG, SCORE_DIFFERENCE, REMARK] } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        '200':
+          description: '{items:[{reviewId,submissionId,reasonType,status,openedAt}],nextCursor:string|null}'
+        '403': { description: Role is not EXAM_OFFICE or COUNCIL }
+  /api/v1/reviews/{reviewId}:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      summary: Review detail with grading attempts (EXAM_OFFICE/COUNCIL)
+      description: |
+        `{reviewId,submissionId,reasonType,reason,status,attempts:[{label,graderId,
+        totalScore,questionScores,notes}],allowedDecisions,anonymizedFileAccessUrl}`.
+        COUNCIL không nhận danh tính thí sinh/bản ORIGINAL nhưng xem được
+        `graderId` từng lượt (D-16). `anonymizedFileAccessUrl` null khi file
+        chưa sẵn sàng.
+      responses:
+        '200': { description: Review projection }
+        '403': { description: Role is not EXAM_OFFICE or COUNCIL }
+        '404': { description: REVIEW_NOT_FOUND }
+  /api/v1/reviews/{reviewId}/decision:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Council decision theo §3.2 matrix (COUNCIL)
+      description: |
+        `{decisionType,reason,finalScore?}`. DISMISS-type → review RESOLVED;
+        authorized types → ACTION_AUTHORIZED cho EO thực thi. `SET_FINAL_SCORE`
+        resolve review + T16 (REVIEW_REQUIRED→COMPLETED, reasonCode
+        REVIEW_RESOLVED); `DISMISS` trên REMARK → T23 về `previous_status` +
+        gỡ retention_hold. CouncilDecision + đóng review commit một transaction;
+        lỗi đồng bộ status → 202 `{statusSync:"PENDING"}` retry idempotent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decisionType, reason]
+              properties:
+                decisionType:
+                  type: string
+                  enum: [DISMISS, REPROCESS, REPLACE_FILE, REGRADE, FORCE_ANONYMIZE, SET_FINAL_SCORE]
+                reason: { type: string }
+                finalScore: { type: number, description: 'Bắt buộc khi SET_FINAL_SCORE; kiểm theo exam scale' }
+      responses:
+        '200': { description: '{decisionId,reviewId,decisionType,status:RESOLVED|ACTION_AUTHORIZED}' }
+        '202': { description: 'Quyết định đã ghi; đồng bộ status PENDING (retry idempotent)' }
+        '403': { description: Role is not COUNCIL }
+        '404': { description: REVIEW_NOT_FOUND }
+        '409': { description: REVIEW_ALREADY_DECIDED }
+        '422': { description: 'REASON_REQUIRED, DECISION_NOT_ALLOWED, SCORE_OUT_OF_RANGE, INVALID_STATE' }
+        '502': { description: GRADING_UNAVAILABLE }
+  /api/v1/reviews/{reviewId}/council-decision:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Legacy council decision — luôn SET_FINAL_SCORE (COUNCIL)
+      description: Wrapper của `/decision` với `decisionType=SET_FINAL_SCORE`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, finalScore]
+              properties:
+                reason: { type: string }
+                finalScore: { type: number }
+      responses:
+        '200': { description: Như /decision }
+        '202': { description: Như /decision }
+        '403': { description: Role is not COUNCIL }
+        '404': { description: REVIEW_NOT_FOUND }
+        '409': { description: REVIEW_ALREADY_DECIDED }
+        '422': { description: 'REASON_REQUIRED, SCORE_OUT_OF_RANGE' }
+  /api/v1/reviews/{reviewId}/withdraw:
+    parameters: [{ name: reviewId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Rút phúc khảo (EXAM_OFFICE, T23/§9.5.5)
+      description: |
+        Chỉ REMARK review OPEN/ACTION_AUTHORIZED chưa SET_FINAL_SCORE. Hủy
+        regrade chưa CONFIRMED, review → RESOLVED(WITHDRAWN), gỡ
+        retention_hold khi về FINALIZED (giữ finalized_at/deadline — D-15),
+        submission về `previous_status` (reasonCode REMARK_WITHDRAWN).
+      responses:
+        '200': { description: '{reviewId,submissionId,status:"RESOLVED",resolutionType:"WITHDRAWN"}' }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: REVIEW_NOT_FOUND / NOT_FOUND }
+        '409': { description: 'REVIEW_ALREADY_DECIDED, DECISION_NOT_ALLOWED, INVALID_STATE' }
+        '502': { description: GRADING_UNAVAILABLE }
+  /api/v1/submissions/{submissionId}/remark:
+    parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Mở phúc khảo (EXAM_OFFICE, T21/T22/§9.5)
+      description: |
+        `{reason}` bắt buộc. Submission phải COMPLETED|FINALIZED; FINALIZED cần
+        cửa sổ §9.5.2 (purge_status=PENDING, chưa quá retention_deadline,
+        REMARK_WINDOW_DAYS) và đặt retention_hold cùng transaction. Review
+        REMARK OPEN → submission REVIEW_REQUIRED. Review chưa đóng → 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '201': { description: '{reviewId,submissionId,status:"OPEN"} + statusSync khi có' }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: NOT_FOUND }
+        '409': { description: 'INVALID_STATE, REVIEW_ALREADY_OPEN, REMARK_WINDOW_CLOSED, PURGED_DATA_UNAVAILABLE' }
+        '422': { description: REASON_REQUIRED }
+  /api/v1/submissions/{submissionId}/finalize:
+    parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Chốt kết quả (EXAM_OFFICE, §9.2/T20)
+      description: |
+        `{confirm:true}`. COMPLETED + không review mở + đủ lượt CONFIRMED →
+        điểm từ CouncilDecision SET_FINAL_SCORE mới nhất → cross mean → single;
+        snapshot identity/exam vào FinalResult; outbox T20 → Submission
+        /finalize. Re-finalize sau phúc khảo tạo version+1, giữ nguyên
+        retention_deadline (D-15). Idempotent E-10.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean, enum: [true] }
+      responses:
+        '200':
+          description: '{resultId,finalScore,decisionSource,status:"FINALIZED",finalizedAt,retentionDeadline[,version]}'
+        '202': { description: '{resultId,...,statusSync:"PENDING"} — FinalResult đã lưu, chờ đồng bộ' }
+        '403': { description: Role is not EXAM_OFFICE }
+        '404': { description: NOT_FOUND }
+        '409': { description: 'OPEN_REVIEW, INSUFFICIENT_GRADING, INVALID_STATE, IDENTITY_UNAVAILABLE' }
+        '422': { description: 'CONFIRM_REQUIRED, SCORE_OUT_OF_RANGE' }
+        '502': { description: 'GRADING_SNAPSHOT_UNAVAILABLE, EXAM_SCALE_UNAVAILABLE, SNAPSHOT_UNAVAILABLE' }
+  /api/v1/submissions/{submissionId}/reviews:
+    parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      summary: Grader flag bài được phân công (GRADER, T14/D-21)
+      description: |
+        `{reasonType:"GRADER_FLAG",reason}` — REMARK bị cấm (422
+        UNSUPPORTED_REASON_TYPE, dùng /remark). GRADER phải được phân công
+        (403 RESOURCE_FORBIDDEN). Review chưa đóng → gộp note 200 `{merged:true}`;
+        mới → 201 + submission GRADING→REVIEW_REQUIRED. Lỗi đồng bộ → 202
+        `{statusSync:"PENDING"}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reasonType, reason]
+              properties:
+                reasonType: { type: string, enum: [GRADER_FLAG] }
+                reason: { type: string }
+      responses:
+        '200': { description: '{merged:true} — note gộp vào review đang mở' }
+        '201': { description: '{reviewId,status:"OPEN"}' }
+        '202': { description: '{reviewId,status:"OPEN",statusSync:"PENDING"}' }
+        '403': { description: 'Role không đủ hoặc RESOURCE_FORBIDDEN (chưa phân công)' }
+        '404': { description: NOT_FOUND }
+        '409': { description: INVALID_STATE }
+        '422': { description: 'REASON_REQUIRED, UNSUPPORTED_REASON_TYPE' }
+  /api/v1/exams/{examId}/results:
+    parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      summary: Kết quả finalized của kỳ thi (EXAM_OFFICE)
+      description: |
+        `{items:[{resultId,submissionId,candidateNumber,candidateName,className,
+        examName,subject,pseudonym,finalScore,decisionSource,finalizedAt,
+        retentionDeadline,purgeStatus,version,reviewStatus}]}` — snapshot lưu
+        lúc finalize nên còn sau purge; `pseudonym`/`reviewStatus` chỉ khi chưa
+        purge (sau purge `pseudonym` vắng, `reviewStatus` FINALIZED).
+      responses:
+        '200': { description: Results projection }
+        '403': { description: Role is not EXAM_OFFICE }
+  /api/v1/exams/{examId}/results/export:
+    parameters:
+      - { name: examId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: format, in: query, schema: { type: string, enum: [csv, xlsx], default: csv } }
+    get:
+      summary: Export kết quả đầy đủ §9.4 (EXAM_OFFICE, FR-021)
+      description: |
+        Chỉ khi **mọi submission của kỳ thi đều FINALIZED** — còn bài chưa
+        chốt → 409 `RESULTS_NOT_FINALIZED` kèm `unfinalizedCount`.
+        Cột: Kỳ thi, Môn, SBD, Họ tên, Lớp, Phách; mỗi giám khảo GKi:
+        `GKi_Tổng, GKi_Câu1…CâuN, GKi_Ghi chú` (chỉ attempt CONFIRMED không
+        regrade); Điểm cuối, Nguồn quyết định, Trạng thái, Ghi chú vấn đề.
+        CSV UTF-8 BOM + escape RFC 4180; XLSX SXSSF streaming;
+        `Cache-Control: no-store`. Sau purge (`purge_status` IN_PROGRESS/PURGED)
+        chỉ còn cột lõi — phách/điểm câu/ghi chú để trống (FR-025).
+      responses:
+        '200':
+          description: File stream + Content-Disposition (`results-{examId}.csv|.xlsx`)
+          content:
+            text/csv: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '403': { description: Role is not EXAM_OFFICE }
+        '409':
+          description: '{code:"RESULTS_NOT_FINALIZED", warning, unfinalizedCount}'
+        '422': { description: '{code:"UNSUPPORTED_FORMAT"} — chỉ csv|xlsx' }

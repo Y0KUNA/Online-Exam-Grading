@@ -9,17 +9,23 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 /** EXAM_OFFICE-only roster boundary; PII never leaves Identity for grading paths. */
 @RestController
@@ -36,6 +42,83 @@ public class CandidateController {
     public Map<String, Object> list(@PathVariable UUID examId, @RequestParam(required = false) String query) {
         String q = query == null ? "%" : "%" + query.trim() + "%";
         return Map.of("items", jdbc.queryForList("select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\" from candidate where exam_id=? and (candidate_number ilike ? or full_name ilike ?) order by candidate_number", examId, q, q));
+    }
+
+    // ---------- G4: single-candidate CRUD (spec §endpoint table) ----------
+
+    /** POST /candidates — add one roster entry; duplicate number → 409. */
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> add(@PathVariable UUID examId, @RequestBody Map<String, Object> body) {
+        String number = required(text(body, "candidateNumber"), "candidateNumber");
+        String fullName = required(text(body, "fullName"), "fullName");
+        String className = optional(text(body, "className"));
+        UUID candidateId = UUID.randomUUID();
+        try {
+            jdbc.update("insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name) values(?,?,?,?,?)",
+                candidateId, examId, number, fullName, className);
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "DUPLICATE_CANDIDATE_NUMBER");
+        }
+        return candidateProjection(examId, candidateId);
+    }
+
+    /** PATCH /candidates/{cid} — merge editable fields; candidate must belong to the exam. */
+    @PatchMapping("/{candidateId}")
+    public Map<String, Object> update(@PathVariable UUID examId, @PathVariable UUID candidateId,
+            @RequestBody Map<String, Object> body) {
+        Map<String, Object> current = findCandidate(examId, candidateId);
+        String number = body.containsKey("candidateNumber")
+            ? required(text(body, "candidateNumber"), "candidateNumber")
+            : (String) current.get("candidateNumber");
+        String fullName = body.containsKey("fullName")
+            ? required(text(body, "fullName"), "fullName")
+            : (String) current.get("fullName");
+        String className = body.containsKey("className")
+            ? optional(text(body, "className"))
+            : (String) current.get("className");
+        try {
+            jdbc.update("update candidate set candidate_number=?,full_name=?,class_name=? where candidate_id=? and exam_id=?",
+                number, fullName, className, candidateId, examId);
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "DUPLICATE_CANDIDATE_NUMBER");
+        }
+        return candidateProjection(examId, candidateId);
+    }
+
+    /** DELETE /candidates/{cid} — blocked while any submission binding exists. */
+    @DeleteMapping("/{candidateId}")
+    public Map<String, Object> remove(@PathVariable UUID examId, @PathVariable UUID candidateId) {
+        findCandidate(examId, candidateId);
+        Integer bindings = jdbc.queryForObject(
+            "select count(*) from submission_binding where exam_id=? and candidate_id=?",
+            Integer.class, examId, candidateId);
+        if (bindings != null && bindings > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "CANDIDATE_HAS_SUBMISSION");
+        }
+        jdbc.update("delete from candidate where candidate_id=? and exam_id=?", candidateId, examId);
+        return Map.of("candidateId", candidateId, "deleted", true);
+    }
+
+    private Map<String, Object> findCandidate(UUID examId, UUID candidateId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+            "select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\" from candidate where candidate_id=? and exam_id=?",
+            candidateId, examId);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CANDIDATE_NOT_FOUND");
+        return rows.getFirst();
+    }
+
+    private Map<String, Object> candidateProjection(UUID examId, UUID candidateId) {
+        return findCandidate(examId, candidateId);
+    }
+
+    private static String text(Map<String, Object> body, String key) {
+        Object value = body == null ? null : body.get(key);
+        return value == null ? null : value.toString();
+    }
+
+    private static String optional(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

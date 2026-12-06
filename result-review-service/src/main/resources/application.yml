@@ -7,7 +7,7 @@ spring:
     password: ${DB_PASSWORD:change-me}
   jpa.hibernate.ddl-auto: validate
   flyway.enabled: true
-management.endpoints.web.exposure.include: health,info
+management.endpoints.web.exposure.include: health,info,metrics
 app:
   internal:
     hmac-secret: ${IDENTITY_HMAC_SECRET:replace-with-a-32-byte-minimum-secret}
@@ -17,3 +17,6 @@ app:
     identity-url: ${IDENTITY_SERVICE_URL:http://localhost:8081}
   retention:
     cron: ${RETENTION_CRON:0 0 2 * * *}
+  remark:
+    window-days: ${REMARK_WINDOW_DAYS:0}
+    allow-after-finalized: ${REMARK_ALLOW_AFTER_FINALIZED:true}

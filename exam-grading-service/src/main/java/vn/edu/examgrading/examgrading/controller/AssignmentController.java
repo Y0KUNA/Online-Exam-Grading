@@ -3,6 +3,7 @@ package vn.edu.examgrading.examgrading.controller;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,10 +14,10 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest;
 import vn.edu.examgrading.examgrading.dto.SaveQuestionScoreRequest;
 import vn.edu.examgrading.examgrading.dto.SaveScoresRequest;
-import vn.edu.examgrading.examgrading.dto.ReviewAssignmentRequest;
+import vn.edu.examgrading.examgrading.dto.SingleReviewAssignmentRequest;
 import vn.edu.examgrading.examgrading.service.AssignmentService;
 
-/** APIs for Council to distribute work and for graders to open it. */
+/** APIs for the exam office to distribute work and for graders to open it. */
 @RestController
 public class AssignmentController {
     private final AssignmentService assignments;
@@ -26,19 +27,26 @@ public class AssignmentController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> bulk(@PathVariable UUID examId, @RequestBody BulkAssignmentRequest request) { return assignments.bulkAssign(examId, request); }
 
+    /**
+     * SINGLE_REVIEW assignment (T15b): EO assigns one grader to re-grade a
+     * submission under an ACTION_AUTHORIZED(REGRADE) review. Routed here by the
+     * Gateway (see R05) even though the path sits under /api/v1/submissions.
+     */
     @PostMapping("/api/v1/submissions/{submissionId}/assignments")
     @ResponseStatus(HttpStatus.CREATED)
-    public Map<String, Object> assignReview(@PathVariable UUID submissionId,
-            @RequestBody ReviewAssignmentRequest request) {
-        return assignments.assignReview(submissionId, request);
+    public Map<String, Object> singleReview(@PathVariable UUID submissionId,
+            @RequestBody SingleReviewAssignmentRequest request) {
+        return assignments.singleReviewAssign(submissionId, request);
+    }
+
+    /** G5 / §3.2: hủy assignment — chỉ ASSIGNED|IN_PROGRESS, chặn khi có lượt CONFIRMED. */
+    @DeleteMapping("/api/v1/exams/{examId}/assignments/{assignmentId}")
+    public Map<String, Object> cancel(@PathVariable UUID examId, @PathVariable UUID assignmentId) {
+        return assignments.cancelAssignment(examId, assignmentId);
     }
 
     @GetMapping("/api/v1/grading/assignments")
     public Map<String, Object> list(@RequestParam UUID graderId) { return assignments.listAssignments(graderId); }
-
-    /** Anonymous per-paper score projection used by the Council exam workspace. */
-    @GetMapping("/api/v1/exams/{examId}/grading-overview")
-    public Map<String, Object> overview(@PathVariable UUID examId) { return assignments.councilOverview(examId); }
 
     @PostMapping("/api/v1/grading/assignments/{assignmentId}/attempts")
     @ResponseStatus(HttpStatus.CREATED)
@@ -63,10 +71,4 @@ public class AssignmentController {
 
     @PostMapping("/api/v1/grading/attempts/{attemptId}/confirm")
     public Map<String, Object> confirm(@PathVariable UUID attemptId) { return assignments.confirmAttempt(attemptId); }
-
-    @PostMapping("/api/v1/grading/attempts/{attemptId}/review")
-    public Map<String, Object> reportIssue(@PathVariable UUID attemptId, @RequestBody Map<String, Object> body) {
-        Object reason = body.get("reason");
-        return assignments.reportIssue(attemptId, reason == null ? null : reason.toString());
-    }
 }

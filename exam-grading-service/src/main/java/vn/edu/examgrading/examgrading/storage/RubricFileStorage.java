@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /** Signs and verifies PDF uploads without exposing the MinIO endpoint to browsers. */
+@SuppressWarnings("null")
 public final class RubricFileStorage {
     private static final String PDF = "application/pdf";
     private final MinioClient client;

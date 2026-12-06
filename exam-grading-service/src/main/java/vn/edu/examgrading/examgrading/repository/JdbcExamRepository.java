@@ -20,11 +20,41 @@ public class JdbcExamRepository {
     public Map<String, Object> findById(UUID examId) { return jdbc.queryForMap("select " + EXAM_PROJECTION + " from exam where exam_id=?", examId); }
     public void insert(UUID id, String code, String name, String subject, OffsetDateTime examTime, String gradeLevel, UUID templateId, BigDecimal scale, boolean crossGradingEnabled, int graderCount, BigDecimal differenceThreshold) { jdbc.update("insert into exam(exam_id,exam_code,name,subject,exam_time,grade_level,template_id,scale,cross_grading_enabled,grader_count,difference_threshold,status) values (?,?,?,?,?,?,?,?,?,?,?, 'DRAFT')", id, code, name, subject, examTime, gradeLevel, templateId, scale, crossGradingEnabled, graderCount, differenceThreshold); }
     public boolean setTemplate(UUID examId, UUID templateId) { return jdbc.update("update exam set template_id=?,updated_at=now() where exam_id=?", templateId, examId) == 1; }
+    /** PATCH semantics: rewrites every editable column with the merged values; guarded by status='DRAFT'. */
+    public boolean updateDraft(UUID examId, String name, String subject, Object examTime, String gradeLevel, UUID templateId, BigDecimal scale, boolean crossGradingEnabled, int graderCount, BigDecimal differenceThreshold) {
+        return jdbc.update("update exam set name=?,subject=?,exam_time=?,grade_level=?,template_id=?,scale=?,cross_grading_enabled=?,grader_count=?,difference_threshold=?,updated_at=now() where exam_id=? and status='DRAFT'",
+                name, subject, examTime, gradeLevel, templateId, scale, crossGradingEnabled, graderCount, differenceThreshold, examId) == 1;
+    }
+    /** Conditional status transition (§3.2); returns false when the exam is not in {@code from}. */
+    public boolean transitionStatus(UUID examId, String from, String to) {
+        return jdbc.update("update exam set status=?,updated_at=now() where exam_id=? and status=?", to, examId, from) == 1;
+    }
+    public boolean hasActiveRubric(UUID examId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from rubric where exam_id=? and status='ACTIVE')", Boolean.class, examId));
+    }
+    /** Sum of top-level question scores — equals the exam total because parents carry subtree totals. */
+    public BigDecimal totalMaxScore(UUID examId) {
+        BigDecimal total = jdbc.queryForObject("select coalesce(sum(max_score),0) from exam_question where exam_id=? and parent_question_id is null", BigDecimal.class, examId);
+        return total == null ? BigDecimal.ZERO : total;
+    }
     public List<Map<String, Object>> findQuestions(UUID examId) { return jdbc.queryForList("select question_id as \"questionId\",parent_question_id as \"parentQuestionId\",item_code as \"itemCode\",order_no as \"orderNo\",content,max_score as \"maxScore\",required from exam_question where exam_id=? order by order_no", examId); }
     public void insertQuestion(UUID id, UUID examId, UUID parentQuestionId, String itemCode, int orderNo, String content, BigDecimal maxScore, boolean required) { jdbc.update("insert into exam_question(question_id,exam_id,parent_question_id,item_code,order_no,content,max_score,required) values(?,?,?,?,?,?,?,?)", id, examId, parentQuestionId, itemCode, orderNo, content, maxScore, required); }
     public boolean questionBelongsToExam(UUID questionId, UUID examId) { return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from exam_question where question_id=? and exam_id=?)", Boolean.class, questionId, examId)); }
     public void deleteQuestions(UUID examId) { jdbc.update("delete from exam_question where exam_id=?", examId); }
     public void updateQuestionMaxScore(UUID questionId, BigDecimal maxScore) { jdbc.update("update exam_question set max_score=? where question_id=?", maxScore, questionId); }
+    public void insertCriterion(UUID id, UUID questionId, String label, String description, BigDecimal maxScore, int orderNo) {
+        jdbc.update("insert into criterion(criterion_id,question_id,label,description,max_score,order_no) values(?,?,?,?,?,?)",
+                id, questionId, label, description, maxScore, orderNo);
+    }
+    /** All criteria of an exam's questions, ordered — used to expose breakdowns in grading context. */
+    public List<Map<String, Object>> findCriteria(UUID examId) {
+        return jdbc.queryForList("""
+            select c.criterion_id as "criterionId", c.question_id as "questionId", c.label,
+                   c.description, c.max_score as "maxScore", c.order_no::int as "orderNo"
+            from criterion c join exam_question q on q.question_id = c.question_id
+            where q.exam_id=? order by c.question_id, c.order_no
+            """, examId);
+    }
     public int assignmentCount(UUID examId) { return jdbc.queryForObject("select count(*) from grading_assignment where exam_id=?", Integer.class, examId); }
     public void insertRubric(UUID id, UUID examId, String content) { jdbc.update("insert into rubric(rubric_id,exam_id,content) values(?,?,cast(? as jsonb))", id, examId, content); }
     public void insertRubricUpload(UUID id, UUID examId, String fileName, long fileSizeBytes, String contentType, String objectKey, OffsetDateTime expiresAt) {
@@ -37,9 +67,34 @@ public class JdbcExamRepository {
     public Map<String, Object> findRubric(UUID rubricId, UUID examId) {
         return jdbc.queryForMap("select rubric_id as \"rubricId\",exam_id as \"examId\",status,file_name as \"fileName\",file_size_bytes as \"fileSizeBytes\",content_type as \"contentType\",object_key as \"objectKey\",upload_expires_at as \"uploadExpiresAt\" from rubric where rubric_id=? and exam_id=?", rubricId, examId);
     }
+    // ---------- G3: exam_grader registry ----------
+    public List<UUID> findExamGraders(UUID examId) {
+        return jdbc.queryForList("select user_id from exam_grader where exam_id=? order by added_at", UUID.class, examId);
+    }
+    public int examGraderCount(UUID examId) {
+        Integer count = jdbc.queryForObject("select count(*) from exam_grader where exam_id=?", Integer.class, examId);
+        return count == null ? 0 : count;
+    }
+    public boolean isExamGrader(UUID examId, UUID userId) {
+        Integer count = jdbc.queryForObject("select count(*) from exam_grader where exam_id=? and user_id=?",
+            Integer.class, examId, userId);
+        return count != null && count > 0;
+    }
+    public void addExamGrader(UUID examId, UUID userId, UUID addedBy) {
+        jdbc.update("insert into exam_grader(exam_id,user_id,added_by) values(?,?,?) on conflict do nothing",
+            examId, userId, addedBy);
+    }
+    public int removeExamGrader(UUID examId, UUID userId) {
+        return jdbc.update("delete from exam_grader where exam_id=? and user_id=?", examId, userId);
+    }
+    /** Raw rubric content_json — used by BR-001 scale validation on activate. */
+    public String findRubricContent(UUID rubricId, UUID examId) {
+        return jdbc.queryForObject("select content::text from rubric where rubric_id=? and exam_id=?", String.class, rubricId, examId);
+    }
     public List<Map<String, Object>> findRubrics(UUID examId) {
         return jdbc.queryForList("select rubric_id as \"rubricId\",status,file_name as \"fileName\",file_size_bytes as \"fileSizeBytes\",content_type as \"contentType\",created_at as \"createdAt\" from rubric where exam_id=? order by created_at desc", examId);
     }
-    public void deactivateRubrics(UUID examId) { jdbc.update("update rubric set status='DRAFT' where exam_id=?", examId); }
+    /** §3.2: the previously ACTIVE rubric becomes SUPERSEDED when a new one is activated. */
+    public void supersedeActiveRubrics(UUID examId) { jdbc.update("update rubric set status='SUPERSEDED' where exam_id=? and status='ACTIVE'", examId); }
     public void activateRubric(UUID rubricId, UUID examId) { jdbc.update("update rubric set status='ACTIVE' where rubric_id=? and exam_id=?", rubricId, examId); }
 }

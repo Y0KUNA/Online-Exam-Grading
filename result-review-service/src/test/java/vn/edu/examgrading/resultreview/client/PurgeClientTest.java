@@ -26,6 +26,7 @@ import vn.edu.examgrading.common.security.HmacSigner;
  * signature headers, Idempotency-Key, 404→DONE tolerance, error propagation.
  */
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class PurgeClientTest {
 
     private static final String SECRET = "test-hmac-secret";
@@ -45,6 +46,7 @@ class PurgeClientTest {
             .thenReturn(ResponseEntity.ok("{\"status\":\"DONE\"}"));
     }
 
+    @SuppressWarnings("rawtypes")
     private HttpHeaders lastHeaders() {
         ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
         verify(restTemplate, atLeastOnce()).exchange(any(URI.class), any(HttpMethod.class),

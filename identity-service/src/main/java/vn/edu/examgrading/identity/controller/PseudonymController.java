@@ -23,6 +23,7 @@ import vn.edu.examgrading.common.security.HmacSigner;
  */
 @RestController
 @RequestMapping("/internal/v1")
+@SuppressWarnings("null")
 public class PseudonymController {
 
     private static final String PSEUDONYM_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -104,11 +105,35 @@ public class PseudonymController {
             @RequestHeader("X-Service-Timestamp") Instant timestamp,
             @RequestHeader("X-Service-Signature") String signature) {
         verifyServiceSignature(caller, requestId, timestamp, signature, ALL_SERVICE_CALLERS);
-        if (request.submissionIds() == null || request.submissionIds().isEmpty()) {
+        return lookupByIds(request.submissionIds());
+    }
+
+    /**
+     * Spec-05 v1.2 alias: {@code GET /internal/v1/pseudonyms?submissionIds=<uuid,uuid,...>}
+     * — cùng kết quả với POST /pseudonyms/lookup, khác cách truyền ids (query thay body).
+     */
+    @GetMapping("/pseudonyms")
+    public ResponseEntity<PseudonymLookupResponse> lookupPseudonymsGet(
+            @RequestParam(name = "submissionIds", required = false) String submissionIds,
+            @RequestHeader("X-Service-Caller") String caller,
+            @RequestHeader("X-Service-Request-Id") UUID requestId,
+            @RequestHeader("X-Service-Timestamp") Instant timestamp,
+            @RequestHeader("X-Service-Signature") String signature) {
+        verifyServiceSignature(caller, requestId, timestamp, signature, ALL_SERVICE_CALLERS);
+        java.util.List<UUID> ids = submissionIds == null || submissionIds.isBlank()
+            ? java.util.List.of()
+            : java.util.Arrays.stream(submissionIds.split(","))
+                .map(String::trim).filter(s -> !s.isEmpty())
+                .map(UUID::fromString).toList();
+        return lookupByIds(ids);
+    }
+
+    private ResponseEntity<PseudonymLookupResponse> lookupByIds(java.util.List<UUID> submissionIds) {
+        if (submissionIds == null || submissionIds.isEmpty()) {
             return ResponseEntity.ok(new PseudonymLookupResponse(java.util.List.of()));
         }
 
-        String placeholders = String.join(",", java.util.Collections.nCopies(request.submissionIds().size(), "?"));
+        String placeholders = String.join(",", java.util.Collections.nCopies(submissionIds.size(), "?"));
         String sql = """
             SELECT submission_id, value
             FROM pseudonym
@@ -117,7 +142,7 @@ public class PseudonymController {
         var items = jdbcTemplate.query(sql, (rs, rowNum) -> new PseudonymLookupItem(
             rs.getObject("submission_id", UUID.class),
             rs.getString("value")
-        ), request.submissionIds().toArray()).stream().toList();
+        ), submissionIds.toArray()).stream().toList();
 
         return ResponseEntity.ok(new PseudonymLookupResponse(items));
     }

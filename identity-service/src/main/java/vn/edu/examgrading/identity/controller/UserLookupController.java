@@ -21,6 +21,7 @@ import vn.edu.examgrading.identity.repository.UserAccountRepository;
  */
 @RestController
 @RequestMapping("/internal/v1")
+@SuppressWarnings("null")
 public class UserLookupController {
 
     private static final Set<String> ALLOWED_CALLERS = Set.of("exam-grading-service", "result-review-service");

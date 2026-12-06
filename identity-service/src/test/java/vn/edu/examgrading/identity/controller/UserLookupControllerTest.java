@@ -25,6 +25,7 @@ import static org.mockito.Mockito.*;
  * (Exam & Grading / Result only — submission-service must be rejected).
  */
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class UserLookupControllerTest {
 
     private static final String SECRET = "test-hmac-secret";

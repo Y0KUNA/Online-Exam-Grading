@@ -28,6 +28,7 @@ import static org.mockito.Mockito.*;
  * and HMAC service-signature enforcement.
  */
 @ExtendWith(MockitoExtension.class)
+@SuppressWarnings("null")
 class PseudonymControllerTest {
 
     private static final String SECRET = "test-hmac-secret";
@@ -102,6 +103,42 @@ class PseudonymControllerTest {
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
         assertEquals("INVALID_SERVICE_SIGNATURE", ex.getReason());
         verify(jdbcTemplate, never()).query(anyString(), ArgumentMatchers.<RowMapper<PseudonymController.PseudonymLookupItem>>any(), any(Object[].class));
+    }
+
+    @Test
+    void lookupGet_withValidSignature_parsesCommaSeparatedIds() throws Exception {
+        UUID submissionId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        Instant timestamp = Instant.now();
+
+        when(resultSet.getObject("submission_id", UUID.class)).thenReturn(submissionId);
+        when(resultSet.getString("value")).thenReturn("KN5X5XUH");
+        when(jdbcTemplate.query(anyString(), ArgumentMatchers.<RowMapper<PseudonymController.PseudonymLookupItem>>any(), any(Object[].class)))
+            .thenAnswer(inv -> {
+                RowMapper<PseudonymController.PseudonymLookupItem> mapper = inv.getArgument(1);
+                return List.of(mapper.mapRow(resultSet, 0));
+            });
+
+        ResponseEntity<PseudonymController.PseudonymLookupResponse> response = controller.lookupPseudonymsGet(
+            submissionId + ", " + UUID.randomUUID(),
+            CALLER, requestId, timestamp, signature(CALLER, requestId, timestamp));
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(1, response.getBody().items().size());
+        assertEquals("KN5X5XUH", response.getBody().items().get(0).pseudonym());
+    }
+
+    @Test
+    void lookupGet_withBadSignature_throws403() {
+        UUID requestId = UUID.randomUUID();
+        Instant timestamp = Instant.now();
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> controller.lookupPseudonymsGet(UUID.randomUUID().toString(),
+                CALLER, requestId, timestamp, "invalid-signature"));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        assertEquals("INVALID_SERVICE_SIGNATURE", ex.getReason());
     }
 
     @Test

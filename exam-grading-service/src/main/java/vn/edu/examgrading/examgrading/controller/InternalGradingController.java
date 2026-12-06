@@ -2,6 +2,7 @@ package vn.edu.examgrading.examgrading.controller;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -23,9 +24,10 @@ import vn.edu.examgrading.examgrading.service.AssignmentService;
 public class InternalGradingController {
 
     private static final Set<String> CALLERS = Set.of("submission-service");
-    private static final Set<String> SNAPSHOT_CALLERS = Set.of("result-review-service");
     /** §9.3: only result-review-service orchestrates retention purge. */
     private static final Set<String> PURGE_CALLERS = Set.of("result-review-service");
+    /** §9.1: only result-review-service evaluates grading snapshots. */
+    private static final Set<String> SNAPSHOT_CALLERS = Set.of("result-review-service");
     private static final java.util.UUID SERVICE_ACTOR = new java.util.UUID(0L, 0L);
     private final JdbcTemplate jdbc;
     private final String secret;
@@ -61,68 +63,65 @@ public class InternalGradingController {
     }
 
     /**
-     * Anonymous scoring projection used only by Result/Review to compare
-     * confirmed marks and calculate a final score. Grader identities are never
-     * included in this service-to-service response.
+     * §9.1 input for Result: exam grading config + every attempt with its
+     * question scores. Result decides COMPLETED vs REVIEW_REQUIRED.
      */
-    @GetMapping("/submissions/{submissionId}/snapshot")
-    public Map<String, Object> snapshot(@PathVariable UUID submissionId,
+    @GetMapping("/submissions/{submissionId}/grading-snapshot")
+    public Map<String, Object> gradingSnapshot(@PathVariable UUID submissionId,
         @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
         @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
         verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
-        var rows = jdbc.queryForList("""
-            select a.exam_id as "examId", e.scale, e.cross_grading_enabled as "crossGradingEnabled",
-                   e.grader_count as "graderCount", e.difference_threshold as "differenceThreshold",
-                   t.attempt_id as "attemptId", t.total_score as "totalScore", t.is_regrade as "isRegrade"
-            from grading_assignment a join exam e on e.exam_id=a.exam_id
-            left join grading_attempt t on t.assignment_id=a.assignment_id and t.status='CONFIRMED'
-            where a.submission_id=? order by t.confirmed_at nulls last
+        var exams = jdbc.queryForList("""
+            select distinct e.exam_id as "examId", e.cross_grading_enabled as "crossGradingEnabled",
+                   e.grader_count as "graderCount", e.difference_threshold as "threshold"
+            from exam e join grading_assignment ga on ga.exam_id = e.exam_id
+            where ga.submission_id = ? limit 1
             """, submissionId);
-        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "GRADING_CONTEXT_NOT_FOUND");
-        Map<String, Object> first = rows.getFirst();
-        var attempts = rows.stream().filter(r -> r.get("attemptId") != null).map(r -> {
-            Map<String, Object> attempt = new java.util.LinkedHashMap<>();
-            attempt.put("attemptId", r.get("attemptId")); attempt.put("totalScore", r.get("totalScore"));
-            attempt.put("isRegrade", r.get("isRegrade")); attempt.put("scores", new java.util.ArrayList<>());
-            return attempt;
-        }).toList();
-        Map<UUID, Map<String, Object>> byAttempt = new java.util.HashMap<>();
-        for (Map<String, Object> attempt : attempts) byAttempt.put((UUID) attempt.get("attemptId"), attempt);
-        jdbc.query("""
-            select t.attempt_id, qs.question_id, qs.score from grading_attempt t
-            join grading_assignment a on a.assignment_id=t.assignment_id join question_score qs on qs.attempt_id=t.attempt_id
-            where a.submission_id=? and t.status='CONFIRMED' and t.is_regrade=false order by t.confirmed_at, qs.question_id
-            """, rs -> {
-                Map<String, Object> attempt = byAttempt.get(rs.getObject("attempt_id", UUID.class));
-                if (attempt != null) {
-                    @SuppressWarnings("unchecked") java.util.List<Map<String, Object>> scores = (java.util.List<Map<String, Object>>) attempt.get("scores");
-                    scores.add(Map.of("questionId", rs.getObject("question_id", UUID.class), "score", rs.getBigDecimal("score")));
-                }
-            }, submissionId);
-        return Map.of("submissionId", submissionId, "examId", first.get("examId"), "scale", first.get("scale"),
-            "crossGradingEnabled", first.get("crossGradingEnabled"), "graderCount", first.get("graderCount"),
-            "differenceThreshold", first.get("differenceThreshold"), "attempts", attempts);
+        if (exams.isEmpty()) {
+            return Map.of("attempts", java.util.List.of());
+        }
+        var exam = exams.getFirst();
+        List<Map<String, Object>> attempts = jdbc.queryForList("""
+            select t.attempt_id as "attemptId", a.grader_id as "graderId",
+                   t.attempt_no as "attemptNo", t.is_regrade as "isRegrade", t.status,
+                   t.total_score as "totalScore", t.confirmed_at as "confirmedAt",
+                   (case when a.review_id is null then 'GK' else 'CL' end)
+                   || row_number() over (partition by a.submission_id, (a.review_id is null)
+                                         order by a.assigned_at, a.assignment_id) as "label"
+            from grading_attempt t join grading_assignment a on a.assignment_id = t.assignment_id
+            where a.submission_id = ? order by t.confirmed_at nulls last, t.attempt_no
+            """, submissionId);
+        for (Map<String, Object> attempt : attempts) {
+            attempt.put("questionScores", jdbc.queryForList("""
+                select question_id as "questionId", score, note
+                from question_score where attempt_id = ? order by question_id
+                """, attempt.get("attemptId")));
+        }
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("examId", exam.get("examId"));
+        result.put("crossGradingEnabled", exam.get("crossGradingEnabled"));
+        result.put("graderCount", exam.get("graderCount"));
+        result.put("threshold", exam.get("threshold"));
+        result.put("attempts", attempts);
+        return result;
     }
 
-    /** Metadata used to label an Office-only result export. */
-    @GetMapping("/exams/{examId}/summary")
-    public Map<String, Object> examSummary(@PathVariable UUID examId,
+    /**
+     * Assignment probe for Result (R00 task 10): {@code {assigned:true}} only
+     * when the grader holds a non-cancelled assignment for the submission —
+     * Result calls this before creating a public GRADER_FLAG review.
+     */
+    @GetMapping("/submissions/{submissionId}/assignments/check")
+    public Map<String, Object> assignmentCheck(@PathVariable UUID submissionId,
+        @RequestParam UUID graderId,
         @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
         @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
         verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
-        return jdbc.queryForMap("""
-            select exam_id as "examId", exam_code as "examCode", name, subject,
-                   exam_time as "examTime", grade_level as "gradeLevel", scale
-            from exam where exam_id=?
-            """, examId);
-    }
-
-    @GetMapping("/submissions/{submissionId}/council-context")
-    public Map<String, Object> councilContext(@PathVariable UUID submissionId,
-        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
-        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
-        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
-        return assignmentService.councilReviewContext(submissionId);
+        Integer count = jdbc.queryForObject("""
+            select count(*) from grading_assignment
+            where submission_id=? and grader_id=? and status <> 'CANCELLED'
+            """, Integer.class, submissionId, graderId);
+        return Map.of("assigned", count != null && count > 0);
     }
 
     /**
@@ -174,6 +173,96 @@ public class InternalGradingController {
             }
         }
         return result;
+    }
+
+    /**
+     * §9.2 finalize snapshot (spec 05 v1.2): exam display fields for the
+     * FinalResult record. {@code {examId,name,subject}}; 404 when unknown.
+     */
+    @GetMapping("/exams/{examId}/core")
+    public Map<String, Object> examCore(@PathVariable UUID examId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        var rows = jdbc.queryForList("""
+            select exam_id as "examId", name, subject from exam where exam_id=?
+            """, examId);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        return rows.getFirst();
+    }
+
+    /**
+     * §9.2 finalize snapshot (spec 05 v1.2): exam grading scale used to bound
+     * council SET_FINAL_SCORE values. {@code {examId,scale}}; 404 when unknown.
+     */
+    @GetMapping("/exams/{examId}/scale")
+    public Map<String, Object> examScale(@PathVariable UUID examId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        var rows = jdbc.queryForList("""
+            select exam_id as "examId", scale from exam where exam_id=?
+            """, examId);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        return rows.getFirst();
+    }
+
+    /**
+     * Q-08 lifecycle gate: Submission checks {@code Exam.status=ACTIVE} before
+     * accepting an upload init. {@code {examId,status}}; 404 when unknown.
+     */
+    @GetMapping("/exams/{examId}/status")
+    public Map<String, Object> examStatus(@PathVariable UUID examId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature);
+        var rows = jdbc.queryForList("""
+            select exam_id as "examId", status from exam where exam_id=?
+            """, examId);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        return rows.getFirst();
+    }
+
+    /**
+     * §9.4 export column map (RESULTS_EXPORT_PLAN E00): ordered question list
+     * {@code {examId, questions:[{questionId,orderNo,itemCode,maxScore}]}} so
+     * Result/Review can label per-question score columns Câu1…CâuN. 404 when
+     * the exam is unknown.
+     */
+    @GetMapping("/exams/{examId}/questions")
+    public Map<String, Object> examQuestions(@PathVariable UUID examId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        var exams = jdbc.queryForList("select exam_id as \"examId\" from exam where exam_id=?", examId);
+        if (exams.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        List<Map<String, Object>> questions = jdbc.queryForList("""
+            select question_id as "questionId", order_no as "orderNo",
+                   item_code as "itemCode", max_score as "maxScore"
+            from exam_question where exam_id=? order by order_no
+            """, examId);
+        return Map.of("examId", examId, "questions", questions);
+    }
+
+    /**
+     * T23: Result withdraws/dismisses a REMARK review — cancel that review's
+     * regrade assignments and discard their DRAFT attempts. CONFIRMED attempts
+     * remain as history. Idempotent: replay finds no open work.
+     */
+    @PostMapping("/reviews/{reviewId}/discard-regrade")
+    public Map<String, Object> discardRegrade(@PathVariable UUID reviewId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, SNAPSHOT_CALLERS);
+        return assignmentService.discardRegrade(reviewId);
     }
 
     /**

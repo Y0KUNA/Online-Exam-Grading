@@ -1,9 +1,11 @@
 package vn.edu.examgrading.examgrading.client;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -24,24 +26,42 @@ public class HttpSubmissionClient implements SubmissionClient {
         this.secret = secret;
     }
 
-    @Override @SuppressWarnings("unchecked")
+    @Override
     public Map<String, Object> anonymizedAccess(UUID submissionId) {
         return exchange(submissionId + "/files/ANONYMIZED/access", Map.of());
     }
 
     @Override
-    public Map<String, Object> changeStatus(UUID submissionId, String newStatus, int progress) {
-        return exchange(submissionId + "/status", Map.of("newStatus", newStatus, "progress", progress));
+    public Map<String, Object> submission(UUID submissionId) {
+        Instant now = Instant.now(); UUID requestId = UUID.randomUUID(); String caller = "exam-grading-service";
+        HttpHeaders headers = signedHeaders(caller, requestId, now);
+        return http.exchange(baseUrl + "/internal/v1/submissions/" + submissionId, HttpMethod.GET,
+            new HttpEntity<>(headers), new ParameterizedTypeReference<Map<String, Object>>() { }).getBody();
     }
 
-    @SuppressWarnings("unchecked")
+    @Override
+    public Map<String, Object> changeStatus(UUID submissionId, String newStatus,
+            String expectedStatus, int progress, String reasonCode) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("newStatus", newStatus);
+        payload.put("progress", progress);
+        if (expectedStatus != null) payload.put("expectedStatus", expectedStatus);
+        if (reasonCode != null) payload.put("reasonCode", reasonCode);
+        return exchange(submissionId + "/status", payload);
+    }
+
     private Map<String, Object> exchange(String path, Object body) {
         Instant now = Instant.now(); UUID requestId = UUID.randomUUID(); String caller = "exam-grading-service";
+        HttpHeaders headers = signedHeaders(caller, requestId, now);
+        return http.exchange(baseUrl + "/internal/v1/submissions/" + path, HttpMethod.POST,
+            new HttpEntity<>(body, headers), new ParameterizedTypeReference<Map<String, Object>>() { }).getBody();
+    }
+
+    private HttpHeaders signedHeaders(String caller, UUID requestId, Instant now) {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Service-Caller", caller); headers.set("X-Service-Request-Id", requestId.toString());
         headers.set("X-Service-Timestamp", now.toString());
         headers.set("X-Service-Signature", HmacSigner.sign(secret, caller + "\n" + requestId + "\n" + now.toEpochMilli()));
-        return http.exchange(baseUrl + "/internal/v1/submissions/" + path, HttpMethod.POST,
-            new HttpEntity<>(body, headers), Map.class).getBody();
+        return headers;
     }
 }

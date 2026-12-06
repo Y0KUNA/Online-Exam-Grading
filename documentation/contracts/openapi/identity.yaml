@@ -104,6 +104,23 @@ paths:
           description: BINDING_NOT_FOUND - no ACTIVE binding for submissionId
         '409':
           description: PSEUDONYM_GENERATION_FAILED
+    get:
+      summary: Batch lookup pseudonyms (spec-05 v1.2 alias of POST /pseudonyms/lookup)
+      description: |
+        `GET /internal/v1/pseudonyms?submissionIds=<uuid,uuid,...>` — cùng kết quả
+        với POST /internal/v1/pseudonyms/lookup, ids truyền qua query string.
+        Yêu cầu cùng HMAC service headers.
+      parameters:
+        - name: submissionIds
+          in: query
+          required: false
+          schema: { type: string }
+          description: Danh sách submissionId phân cách bởi dấu phẩy
+      responses:
+        '200':
+          description: '{items:[{submissionId,pseudonym}]}' — submission không có phách bị bỏ qua
+        '403':
+          description: Invalid service signature or unknown caller
   /internal/v1/pseudonyms/lookup:
     post:
       summary: Batch lookup pseudonyms by submission IDs

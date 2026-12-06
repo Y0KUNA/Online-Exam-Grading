@@ -34,6 +34,15 @@ public class ExamController {
     @PutMapping("/{examId}/template")
     public Map<String, Object> setTemplate(@PathVariable UUID examId, @RequestBody Map<String, UUID> body) { return exams.setTemplate(examId, body.get("templateId")); }
 
+    @org.springframework.web.bind.annotation.PatchMapping("/{examId}")
+    public Map<String, Object> update(@PathVariable UUID examId, @RequestBody Map<String, Object> body) { return exams.update(examId, body); }
+
+    @PostMapping("/{examId}/activate")
+    public Map<String, Object> activate(@PathVariable UUID examId) { return exams.activate(examId); }
+
+    @PostMapping("/{examId}/close")
+    public Map<String, Object> close(@PathVariable UUID examId) { return exams.close(examId); }
+
     @GetMapping("/{examId}/questions") public List<Map<String, Object>> questions(@PathVariable UUID examId) { return exams.questions(examId); }
 
     @PostMapping("/{examId}/questions")
@@ -51,6 +60,14 @@ public class ExamController {
             }
             throw exception;
         }
+    }
+
+    @PostMapping(value = "/{examId}/rubrics/import-docx", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> importDocxRubric(@PathVariable UUID examId,
+            @org.springframework.web.bind.annotation.RequestPart("file") org.springframework.web.multipart.MultipartFile file)
+            throws java.io.IOException {
+        return exams.importDocxRubric(examId, file);
     }
 
     @PostMapping("/{examId}/rubrics")

@@ -164,6 +164,53 @@ class InternalGradingControllerTest {
         verifyNoInteractions(assignmentService);
     }
 
+    // ---------- GET /exams/{id}/questions (§9.4 export column map) ----------
+
+    @Test
+    void examQuestions_returnsOrderedQuestions() {
+        UUID examId = UUID.randomUUID();
+        UUID requestId = rid(); Instant timestamp = ts();
+        String caller = "result-review-service";
+        UUID q1 = UUID.randomUUID();
+        UUID q2 = UUID.randomUUID();
+        when(jdbc.queryForList(contains("from exam where exam_id=?"), eq(examId)))
+            .thenReturn(List.of(Map.of("examId", examId)));
+        when(jdbc.queryForList(contains("from exam_question"), eq(examId)))
+            .thenReturn(List.of(
+                Map.of("questionId", q1, "orderNo", 1, "itemCode", "C1", "maxScore", new java.math.BigDecimal("5")),
+                Map.of("questionId", q2, "orderNo", 2, "itemCode", "C2", "maxScore", new java.math.BigDecimal("5"))));
+
+        Map<String, Object> res = controller.examQuestions(examId, caller, requestId, timestamp,
+            sign(caller, requestId, timestamp));
+
+        assertEquals(examId, res.get("examId"));
+        assertEquals(2, ((List<?>) res.get("questions")).size());
+    }
+
+    @Test
+    void examQuestions_unknownExam_throws404() {
+        UUID examId = UUID.randomUUID();
+        UUID requestId = rid(); Instant timestamp = ts();
+        String caller = "result-review-service";
+        when(jdbc.queryForList(contains("from exam where exam_id=?"), eq(examId)))
+            .thenReturn(List.of());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> controller.examQuestions(examId, caller, requestId, timestamp,
+                sign(caller, requestId, timestamp)));
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+    }
+
+    @Test
+    void examQuestions_submissionServiceCaller_throws403() {
+        UUID examId = UUID.randomUUID();
+        UUID requestId = rid(); Instant timestamp = ts();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> controller.examQuestions(examId, CALLER, requestId, timestamp,
+                sign(CALLER, requestId, timestamp)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
     @Test
     void purgeDetail_submissionServiceCaller_throws403() {
         UUID id = UUID.randomUUID();

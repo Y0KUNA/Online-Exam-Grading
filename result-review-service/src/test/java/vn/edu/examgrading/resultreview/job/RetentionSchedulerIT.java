@@ -119,7 +119,7 @@ class RetentionSchedulerIT {
             insert into review(review_id,submission_id,exam_id,reason_type,reason,status)
             values(?,?,?,'SCORE','it reason','RESOLVED')""",
             reviewId, submissionId, examId);
-        jdbc.update("insert into review_note(note_id,review_id,note) values(?,?,?)",
+        jdbc.update("insert into review_note(note_id,review_id,text) values(?,?,?)",
             UUID.randomUUID(), reviewId, "it note");
         jdbc.update("""
             insert into council_decision(decision_id,review_id,decision_type,final_score,reason)

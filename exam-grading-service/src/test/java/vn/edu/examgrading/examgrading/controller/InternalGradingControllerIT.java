@@ -15,7 +15,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.web.server.ResponseStatusException;
 import vn.edu.examgrading.common.security.HmacSigner;
+import vn.edu.examgrading.examgrading.client.ResultClient;
 import vn.edu.examgrading.examgrading.client.SubmissionClient;
+import vn.edu.examgrading.examgrading.dto.SingleReviewAssignmentRequest;
 import vn.edu.examgrading.examgrading.service.AssignmentService;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,6 +37,7 @@ class InternalGradingControllerIT {
 
     private JdbcTemplate jdbc;
     private InternalGradingController controller;
+    private AssignmentService assignments;
     private final UUID examId = UUID.randomUUID();
 
     private static String dbPassword() {
@@ -81,10 +84,13 @@ class InternalGradingControllerIT {
         ds.setUsername(user);
         ds.setPassword(password);
         jdbc = new JdbcTemplate(ds);
-        controller = new InternalGradingController(jdbc, SECRET, new AssignmentService(jdbc, new SubmissionClient() {
+        assignments = new AssignmentService(jdbc, new SubmissionClient() {
             @Override public Map<String, Object> anonymizedAccess(UUID submissionId) { return Map.of(); }
-            @Override public Map<String, Object> changeStatus(UUID submissionId, String newStatus, int progress) { return Map.of(); }
-        }));
+            @Override public Map<String, Object> submission(UUID submissionId) { return Map.of("status", "GRADING"); }
+            @Override public Map<String, Object> changeStatus(UUID submissionId, String newStatus,
+                    String expectedStatus, int progress, String reasonCode) { return Map.of(); }
+        });
+        controller = new InternalGradingController(jdbc, SECRET, assignments);
         jdbc.update("insert into exam(exam_id,exam_code,name,subject) values(?,?,?,?)",
             examId, "IT-" + examId.toString().substring(0, 8), "IT Exam", "Math");
     }
@@ -93,6 +99,8 @@ class InternalGradingControllerIT {
     void clean() {
         jdbc.update("delete from grading_attempt where assignment_id in (select assignment_id from grading_assignment where exam_id=?)", examId);
         jdbc.update("delete from grading_assignment where exam_id=?", examId);
+        jdbc.update("delete from exam_grader where exam_id=?", examId);
+        jdbc.update("delete from exam_question where exam_id=?", examId);
         jdbc.update("delete from idempotency_record where idempotency_key like 'it-%'");
     }
 
@@ -226,7 +234,7 @@ class InternalGradingControllerIT {
             attemptId, UUID.randomUUID(), 7.5);
         // another submission's data must survive
         UUID otherSubmission = UUID.randomUUID();
-        UUID otherAssignment = newAssignment(otherSubmission, "ASSIGNED");
+        newAssignment(otherSubmission, "ASSIGNED");
 
         Map<String, Object> res = purge(submissionId, "result-review-service");
         assertEquals("DONE", res.get("status"));
@@ -256,5 +264,357 @@ class InternalGradingControllerIT {
             () -> controller.purgeDetail(otherSubmission, CALLER, requestId, timestamp,
                 sign(CALLER, requestId, timestamp)));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    // ---------- §9.1 grading snapshot + assignments/check (R00) ----------
+
+    private static final String REVIEW_CALLER = "result-review-service";
+
+    private Map<String, Object> snapshot(UUID submissionId, String caller) {
+        UUID requestId = rid(); Instant timestamp = ts();
+        return controller.gradingSnapshot(submissionId, caller, requestId, timestamp,
+            sign(caller, requestId, timestamp));
+    }
+
+    private UUID assignment(UUID submissionId, UUID graderId, UUID reviewId, String status) {
+        UUID assignmentId = UUID.randomUUID();
+        jdbc.update("insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status,review_id) values(?,?,?,?,?,?)",
+            assignmentId, examId, submissionId, graderId, status, reviewId);
+        return assignmentId;
+    }
+
+    @Test
+    void gradingSnapshot_returnsConfigAttemptsLabelsAndScores() {
+        UUID submissionId = UUID.randomUUID();
+        UUID grader1 = UUID.randomUUID();
+        UUID grader2 = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        UUID a1 = assignment(submissionId, grader1, null, "COMPLETED");
+        assignment(submissionId, grader2, null, "COMPLETED");
+        UUID a3 = assignment(submissionId, UUID.randomUUID(), reviewId, "IN_PROGRESS");
+
+        UUID attempt1 = UUID.randomUUID();
+        jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,total_score,confirmed_at,attempt_no,is_regrade) values(?,?,'CONFIRMED',8.5,now(),1,false)",
+            attempt1, a1);
+        UUID q1 = UUID.randomUUID();
+        jdbc.update("insert into question_score(attempt_id,question_id,score,note) values(?,?,?,?)",
+            attempt1, q1, 8.5, "ok");
+        jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,attempt_no,is_regrade) values(?,?,'DRAFT',1,true)",
+            UUID.randomUUID(), a3);
+
+        Map<String, Object> res = snapshot(submissionId, REVIEW_CALLER);
+        assertEquals(examId, res.get("examId"));
+        assertEquals(false, res.get("crossGradingEnabled"));
+        assertEquals(1, res.get("graderCount"));
+
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> attempts = (java.util.List<Map<String, Object>>) res.get("attempts");
+        assertEquals(2, attempts.size());
+        Map<String, Object> confirmed = attempts.stream()
+            .filter(a -> "CONFIRMED".equals(a.get("status"))).findFirst().orElseThrow();
+        assertEquals(attempt1, confirmed.get("attemptId"));
+        assertEquals(grader1, confirmed.get("graderId"));
+        assertEquals(false, confirmed.get("isRegrade"));
+        assertTrue(((Number) confirmed.get("totalScore")).doubleValue() == 8.5);
+        assertTrue(confirmed.get("label").toString().startsWith("GK"));
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> qs = (java.util.List<Map<String, Object>>) confirmed.get("questionScores");
+        assertEquals(1, qs.size());
+        assertEquals(q1, qs.getFirst().get("questionId"));
+        Map<String, Object> regrade = attempts.stream()
+            .filter(a -> Boolean.TRUE.equals(a.get("isRegrade"))).findFirst().orElseThrow();
+        assertEquals("CL1", regrade.get("label"));
+    }
+
+    @Test
+    void gradingSnapshot_rejectsNonReviewCaller() {
+        UUID submissionId = UUID.randomUUID();
+        UUID requestId = rid(); Instant timestamp = ts();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> controller.gradingSnapshot(submissionId, CALLER, requestId, timestamp,
+                sign(CALLER, requestId, timestamp)));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    }
+
+    @Test
+    void assignmentCheck_reportsLiveAssignmentOnly() {
+        UUID submissionId = UUID.randomUUID();
+        UUID graderId = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        assignment(submissionId, graderId, null, "ASSIGNED");
+        assignment(submissionId, other, null, "CANCELLED");
+
+        java.util.function.BiFunction<UUID, UUID, Map<String, Object>> check = (sid, gid) -> {
+            UUID requestId = rid(); Instant timestamp = ts();
+            return controller.assignmentCheck(sid, gid, REVIEW_CALLER, requestId, timestamp,
+                sign(REVIEW_CALLER, requestId, timestamp));
+        };
+        assertEquals(true, check.apply(submissionId, graderId).get("assigned"));
+        assertEquals(false, check.apply(submissionId, other).get("assigned"));
+        assertEquals(false, check.apply(UUID.randomUUID(), graderId).get("assigned"));
+    }
+
+    // ---------- SINGLE_REVIEW assignment (R00 task 7) ----------
+
+    private AssignmentService singleReviewService(UUID submissionId, UUID reviewId,
+            java.util.concurrent.atomic.AtomicReference<String[]> statusCalls) {
+        SubmissionClient subs = new SubmissionClient() {
+            @Override public Map<String, Object> anonymizedAccess(UUID id) { return Map.of(); }
+            @Override public Map<String, Object> submission(UUID id) {
+                return Map.of("status", "REVIEW_REQUIRED");
+            }
+            @Override public Map<String, Object> changeStatus(UUID id, String newStatus,
+                    String expectedStatus, int progress, String reasonCode) {
+                statusCalls.set(new String[]{newStatus, expectedStatus});
+                return Map.of();
+            }
+        };
+        ResultClient result = new ResultClient() {
+            @Override public void graderFlag(UUID sid, UUID gid, UUID aid, UUID qid, String reason) { }
+            @Override public void attemptConfirmed(UUID sid, UUID aid) { }
+            @Override public Map<String, Object> reviewState(UUID rid) {
+                return Map.of("reviewId", rid, "submissionId", submissionId,
+                    "status", "ACTION_AUTHORIZED", "authorizedAction", "REGRADE");
+            }
+        };
+        return new AssignmentService(jdbc, subs, null, null, result);
+    }
+
+    @Test
+    void singleReviewAssign_createsRegradeAssignmentAndSyncsStatus() {
+        UUID submissionId = UUID.randomUUID();
+        UUID graderId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        // prior normal grading must exist for the exam lookup
+        assignment(submissionId, UUID.randomUUID(), null, "COMPLETED");
+        java.util.concurrent.atomic.AtomicReference<String[]> calls =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        AssignmentService svc = singleReviewService(submissionId, reviewId, calls);
+
+        Map<String, Object> res = svc.singleReviewAssign(submissionId,
+            new SingleReviewAssignmentRequest(graderId, "SINGLE_REVIEW", true, reviewId));
+        assertEquals(true, res.get("isRegrade"));
+        assertEquals("ASSIGNED", res.get("status"));
+
+        Map<String, Object> row = jdbc.queryForMap(
+            "select review_id as \"reviewId\", status from grading_assignment where assignment_id=?",
+            res.get("assignmentId"));
+        assertEquals(reviewId, row.get("reviewId"));
+        // T15b: REVIEW_REQUIRED → GRADING synced after the call
+        assertArrayEquals(new String[]{"GRADING", "REVIEW_REQUIRED"}, calls.get());
+
+        // idempotent replay returns the same assignment
+        Map<String, Object> replay = svc.singleReviewAssign(submissionId,
+            new SingleReviewAssignmentRequest(graderId, "SINGLE_REVIEW", true, reviewId));
+        assertEquals(res.get("assignmentId"), replay.get("assignmentId"));
+    }
+
+    @Test
+    void singleReviewAssign_rejectsUnauthorizedReview() {
+        UUID submissionId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        assignment(submissionId, UUID.randomUUID(), null, "COMPLETED");
+        java.util.concurrent.atomic.AtomicReference<String[]> calls =
+            new java.util.concurrent.atomic.AtomicReference<>();
+        singleReviewService(submissionId, reviewId, calls);
+        // stub returns REGRADE but for a different submission → mismatch 409
+        UUID otherSubmission = UUID.randomUUID();
+        AssignmentService wrongSubmission = new AssignmentService(jdbc,
+            new SubmissionClient() {
+                @Override public Map<String, Object> anonymizedAccess(UUID id) { return Map.of(); }
+                @Override public Map<String, Object> submission(UUID id) { return Map.of("status", "REVIEW_REQUIRED"); }
+                @Override public Map<String, Object> changeStatus(UUID id, String n, String e, int p, String r) { return Map.of(); }
+            }, null, null, new ResultClient() {
+                @Override public void graderFlag(UUID sid, UUID gid, UUID aid, UUID qid, String reason) { }
+                @Override public void attemptConfirmed(UUID sid, UUID aid) { }
+                @Override public Map<String, Object> reviewState(UUID rid) {
+                    return Map.of("reviewId", rid, "submissionId", otherSubmission,
+                        "status", "ACTION_AUTHORIZED", "authorizedAction", "REGRADE");
+                }
+            });
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> wrongSubmission.singleReviewAssign(submissionId,
+                new SingleReviewAssignmentRequest(UUID.randomUUID(), "SINGLE_REVIEW", true, reviewId)));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("REVIEW_SUBMISSION_MISMATCH", ex.getReason());
+    }
+
+    // ---------- FR-002/BR-001: criterion score breakdown (G6) ----------
+
+    private UUID draftAttemptWithQuestion() {
+        UUID questionId = UUID.randomUUID();
+        jdbc.update("insert into exam_question(question_id,exam_id,item_code,order_no,content,max_score,required) values(?,?,?,?,?,?,?)",
+            questionId, examId, "C1", 1, "Câu 1", new java.math.BigDecimal("10"), true);
+        UUID submissionId = UUID.randomUUID();
+        UUID assignmentId = newAssignment(submissionId, "IN_PROGRESS");
+        UUID attemptId = UUID.randomUUID();
+        jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status) values(?,?,?)",
+            attemptId, assignmentId, "DRAFT");
+        return attemptId;
+    }
+
+    private UUID insertCriterion(UUID questionId, String label, String maxScore, int orderNo) {
+        UUID criterionId = UUID.randomUUID();
+        jdbc.update("insert into criterion(criterion_id,question_id,label,max_score,order_no) values(?,?,?,?,?)",
+            criterionId, questionId, label, new java.math.BigDecimal(maxScore), orderNo);
+        return criterionId;
+    }
+
+    private UUID questionIdOf(UUID attemptId) {
+        return jdbc.queryForObject("""
+            select q.question_id from exam_question q
+            join grading_assignment a on a.exam_id=q.exam_id
+            join grading_attempt t on t.assignment_id=a.assignment_id
+            where t.attempt_id=? limit 1
+            """, UUID.class, attemptId);
+    }
+
+    @Test
+    void saveScores_criterionBreakdown_validatesAndStoresJson() {
+        UUID attemptId = draftAttemptWithQuestion();
+        UUID questionId = questionIdOf(attemptId);
+        UUID c1 = insertCriterion(questionId, "A", "6", 1);
+        UUID c2 = insertCriterion(questionId, "B", "4", 2);
+
+        Map<String, Object> result = assignments.saveScores(attemptId,
+            new vn.edu.examgrading.examgrading.dto.SaveScoresRequest(java.util.List.of(
+                new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.QuestionScore(questionId,
+                    new java.math.BigDecimal("7"), null, null,
+                    java.util.List.of(
+                        new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.CriterionScore(c1, new java.math.BigDecimal("4")),
+                        new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.CriterionScore(c2, new java.math.BigDecimal("3")))))));
+
+        assertEquals(1, result.get("savedCount"));
+        String stored = jdbc.queryForObject(
+            "select criterion_scores::text from question_score where attempt_id=? and question_id=?",
+            String.class, attemptId, questionId);
+        assertNotNull(stored);
+        assertTrue(stored.contains(c1.toString()));
+        assertTrue(stored.contains(c2.toString()));
+    }
+
+    @Test
+    void saveScores_criterionBreakdown_sumMismatch_throws422() {
+        UUID attemptId = draftAttemptWithQuestion();
+        UUID questionId = questionIdOf(attemptId);
+        UUID c1 = insertCriterion(questionId, "A", "6", 1);
+        UUID c2 = insertCriterion(questionId, "B", "4", 2);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> assignments.saveScores(attemptId,
+                new vn.edu.examgrading.examgrading.dto.SaveScoresRequest(java.util.List.of(
+                    new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.QuestionScore(questionId,
+                        new java.math.BigDecimal("7"), null, null,
+                        java.util.List.of(
+                            new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.CriterionScore(c1, new java.math.BigDecimal("4")),
+                            new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.CriterionScore(c2, new java.math.BigDecimal("2"))))))));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatusCode());
+        assertEquals("CRITERIA_SUM_MISMATCH", ex.getReason());
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from question_score where attempt_id=?", Integer.class, attemptId));
+    }
+
+    @Test
+    void saveScores_criterionBreakdown_unknownCriterion_throws422() {
+        UUID attemptId = draftAttemptWithQuestion();
+        UUID questionId = questionIdOf(attemptId);
+        insertCriterion(questionId, "A", "10", 1);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> assignments.saveScores(attemptId,
+                new vn.edu.examgrading.examgrading.dto.SaveScoresRequest(java.util.List.of(
+                    new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.QuestionScore(questionId,
+                        new java.math.BigDecimal("7"), null, null,
+                        java.util.List.of(
+                            new vn.edu.examgrading.examgrading.dto.SaveScoresRequest.CriterionScore(UUID.randomUUID(), new java.math.BigDecimal("7"))))))));
+        assertEquals("CRITERIA_SUM_MISMATCH", ex.getReason());
+    }
+
+    // ---------- G3: exam_grader registry enforcement in bulkAssign ----------
+
+    private void activateExam() {
+        jdbc.update("update exam set status='ACTIVE' where exam_id=?", examId);
+    }
+
+    @Test
+    void bulkAssign_registeredGrader_succeeds_unregistered_throws422() {
+        activateExam();
+        UUID registered = UUID.randomUUID();
+        jdbc.update("insert into exam_grader(exam_id,user_id) values(?,?)", examId, registered);
+        UUID submissionId = UUID.randomUUID();
+
+        Map<String, Object> ok = assignments.bulkAssign(examId,
+            new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(
+                java.util.List.of(submissionId), java.util.List.of(registered)));
+        assertEquals(1, ((java.util.List<?>) ok.get("created")).size());
+
+        UUID otherSubmission = UUID.randomUUID();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> assignments.bulkAssign(examId,
+                new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(
+                    java.util.List.of(otherSubmission), java.util.List.of(UUID.randomUUID()))));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatusCode());
+        assertEquals("GRADER_NOT_REGISTERED", ex.getReason());
+        assertEquals(0, jdbc.queryForObject(
+            "select count(*) from grading_assignment where submission_id=?", Integer.class, otherSubmission));
+    }
+
+    @Test
+    void bulkAssign_emptyRegistry_fallsBackToAnyGrader() {
+        activateExam();
+        UUID submissionId = UUID.randomUUID();
+        Map<String, Object> result = assignments.bulkAssign(examId,
+            new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(
+                java.util.List.of(submissionId), java.util.List.of(UUID.randomUUID())));
+        assertEquals(1, ((java.util.List<?>) result.get("created")).size());
+    }
+
+    // ---------- G5: cancelAssignment (§3.2) ----------
+
+    @Test
+    void cancelAssignment_assigned_cancelsAndDiscardsDraftAttempt() {
+        UUID submissionId = UUID.randomUUID();
+        UUID assignmentId = newAssignment(submissionId, "IN_PROGRESS");
+        newAttempt(assignmentId, "DRAFT");
+
+        Map<String, Object> result = assignments.cancelAssignment(examId, assignmentId);
+        assertEquals("CANCELLED", result.get("status"));
+        assertEquals(1, result.get("discardedAttempts"));
+        assertEquals("CANCELLED", jdbc.queryForObject(
+            "select status from grading_assignment where assignment_id=?", String.class, assignmentId));
+        assertEquals("DISCARDED", jdbc.queryForObject(
+            "select status from grading_attempt where assignment_id=?", String.class, assignmentId));
+    }
+
+    @Test
+    void cancelAssignment_withConfirmedAttempt_throws409() {
+        UUID submissionId = UUID.randomUUID();
+        UUID assignmentId = newAssignment(submissionId, "IN_PROGRESS");
+        newAttempt(assignmentId, "CONFIRMED");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> assignments.cancelAssignment(examId, assignmentId));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("ATTEMPTS_EXIST", ex.getReason());
+        assertEquals("IN_PROGRESS", jdbc.queryForObject(
+            "select status from grading_assignment where assignment_id=?", String.class, assignmentId));
+    }
+
+    @Test
+    void cancelAssignment_completedOrForeignExam_rejected() {
+        UUID submissionId = UUID.randomUUID();
+        UUID completed = newAssignment(submissionId, "COMPLETED");
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+            () -> assignments.cancelAssignment(examId, completed));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertTrue(ex.getReason().startsWith("ASSIGNMENT_NOT_OPEN"));
+
+        UUID assigned = newAssignment(submissionId, "ASSIGNED");
+        ResponseStatusException notFound = assertThrows(ResponseStatusException.class,
+            () -> assignments.cancelAssignment(UUID.randomUUID(), assigned));
+        assertEquals(HttpStatus.NOT_FOUND, notFound.getStatusCode());
+        assertEquals("ASSIGNMENT_NOT_FOUND", notFound.getReason());
+        assertEquals("ASSIGNED", jdbc.queryForObject(
+            "select status from grading_assignment where assignment_id=?", String.class, assigned));
     }
 }

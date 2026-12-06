@@ -29,7 +29,7 @@ public class ReviewWorkflowService {
     @Transactional
     @SuppressWarnings("unchecked")
     public void evaluateAfterAttemptConfirmed(UUID submissionId) {
-        Map<String, Object> snapshot = grading.snapshot(submissionId);
+        Map<String, Object> snapshot = grading.gradingSnapshot(submissionId);
         if (!Boolean.TRUE.equals(snapshot.get("crossGradingEnabled"))) return;
         List<Map<String, Object>> attempts = (List<Map<String, Object>>) snapshot.getOrDefault("attempts", List.of());
         List<BigDecimal> scores = attempts.stream()
@@ -39,7 +39,10 @@ public class ReviewWorkflowService {
         if (scores.size() < required) return;
         BigDecimal low = scores.stream().min(BigDecimal::compareTo).orElseThrow();
         BigDecimal high = scores.stream().max(BigDecimal::compareTo).orElseThrow();
-        BigDecimal threshold = new BigDecimal(snapshot.get("differenceThreshold").toString());
+        Object configuredThreshold = snapshot.get("threshold");
+        if (configuredThreshold == null) configuredThreshold = snapshot.get("differenceThreshold");
+        if (configuredThreshold == null) return;
+        BigDecimal threshold = new BigDecimal(configuredThreshold.toString());
         if (high.subtract(low).compareTo(threshold) <= 0) return;
         UUID examId = UUID.fromString(snapshot.get("examId").toString());
         open(submissionId, examId, "SCORE_DIFFERENCE",

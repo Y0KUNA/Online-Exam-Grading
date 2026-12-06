@@ -25,12 +25,14 @@ public final class SubmissionStatusMachine {
             case READY_FOR_GRADING -> to == SubmissionStatus.GRADING
                     || to == SubmissionStatus.REVIEW_REQUIRED;
             case GRADING -> to == SubmissionStatus.COMPLETED
+                    || to == SubmissionStatus.FINALIZED // T23 withdraw during regrade
                     || to == SubmissionStatus.REVIEW_REQUIRED;
             case REVIEW_REQUIRED -> to == SubmissionStatus.GRADING
                     || to == SubmissionStatus.VALIDATING
                     || to == SubmissionStatus.ANONYMIZING
                     || to == SubmissionStatus.COMPLETED
-                    || to == SubmissionStatus.FINALIZED;
+                    || to == SubmissionStatus.FINALIZED
+                    || to == SubmissionStatus.READY_FOR_GRADING; // T28 dismiss
             case COMPLETED -> to == SubmissionStatus.FINALIZED
                     || to == SubmissionStatus.REVIEW_REQUIRED;
             case FINALIZED -> to == SubmissionStatus.REVIEW_REQUIRED;

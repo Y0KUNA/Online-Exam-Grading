@@ -27,6 +27,12 @@ public class AssignmentController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> bulk(@PathVariable UUID examId, @RequestBody BulkAssignmentRequest request) { return assignments.bulkAssign(examId, request); }
 
+    /** Anonymous per-grader totals used by the Council's exam-level overview. */
+    @GetMapping("/api/v1/exams/{examId}/grading-overview")
+    public java.util.List<Map<String, Object>> overview(@PathVariable UUID examId) {
+        return assignments.councilOverview(examId);
+    }
+
     /**
      * SINGLE_REVIEW assignment (T15b): EO assigns one grader to re-grade a
      * submission under an ACTION_AUTHORIZED(REGRADE) review. Routed here by the

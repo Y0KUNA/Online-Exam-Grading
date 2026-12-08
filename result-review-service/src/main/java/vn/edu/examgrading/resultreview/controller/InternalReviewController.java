@@ -66,7 +66,8 @@ public class InternalReviewController {
         String technicalCode = body.get("technicalCode").toString();
         String detail = body.get("detail") != null ? body.get("detail").toString() : null;
         String reason = body.get("reason") != null ? body.get("reason").toString() : null;
-        String createdBy = body.get("createdBy") != null ? body.get("createdBy").toString() : null;
+        UUID createdBy = body.get("createdBy") != null
+            ? UUID.fromString(body.get("createdBy").toString()) : null;
         Integer fileVersion = body.get("fileVersion") != null
             ? Integer.valueOf(body.get("fileVersion").toString()) : null;
 

@@ -3,6 +3,7 @@ package vn.edu.examgrading.examgrading.service;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -104,6 +105,46 @@ public class AssignmentService {
             }
         }
         return Map.of("created", created);
+    }
+
+    /**
+     * Returns only anonymous, initial-grading totals. The UI combines this with
+     * submission status and review state; regrade attempts are deliberately not
+     * included as they belong to the review workflow.
+     */
+    public List<Map<String, Object>> councilOverview(UUID examId) {
+        List<Map<String, Object>> scoreRows = jdbc.queryForList("""
+            select ga.submission_id as "submissionId",
+                   row_number() over (partition by ga.submission_id order by ga.assigned_at, ga.assignment_id) as "graderIndex",
+                   attempt.total_score as score
+            from grading_assignment ga
+            left join lateral (
+                select total_score
+                from grading_attempt
+                where assignment_id=ga.assignment_id and status='CONFIRMED' and is_regrade=false
+                order by confirmed_at desc nulls last, attempt_id desc
+                limit 1
+            ) attempt on true
+            where ga.exam_id=? and ga.review_id is null
+            order by ga.submission_id, ga.assigned_at, ga.assignment_id
+            """, examId);
+
+        Map<UUID, Map<String, Object>> bySubmission = new LinkedHashMap<>();
+        for (Map<String, Object> scoreRow : scoreRows) {
+            UUID submissionId = (UUID) scoreRow.get("submissionId");
+            @SuppressWarnings("unchecked")
+            List<Object> graderScores = (List<Object>) bySubmission
+                .computeIfAbsent(submissionId, id -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("submissionId", id);
+                    item.put("graderScores", new ArrayList<>());
+                    return item;
+                }).get("graderScores");
+            int graderIndex = ((Number) scoreRow.get("graderIndex")).intValue() - 1;
+            while (graderScores.size() <= graderIndex) graderScores.add(null);
+            graderScores.set(graderIndex, scoreRow.get("score"));
+        }
+        return new ArrayList<>(bySubmission.values());
     }
 
     /**

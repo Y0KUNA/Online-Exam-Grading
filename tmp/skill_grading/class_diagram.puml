@@ -44,11 +44,18 @@ package "Exam Grading Service" {
 
   class SubmissionClient <<Client>> {
     +anonymizedAccess(submissionId: UUID): String
-    +changeStatus(submissionId: UUID, newStatus: String, progress: int): void
   }
 
-  class ReviewClient <<Client>> {
-    +attemptConfirmed(submissionId: UUID): void
+  class IdentityClient <<Client>> {
+    +pseudonyms(): String
+  }
+
+  class RubricFileStorage <<Client>> {
+    +presignGet(): String
+  }
+
+  class OutboxPublisher <<Client>> {
+    +enqueue(): void
   }
 
   class GradingAssignment <<Entity>> {
@@ -98,7 +105,9 @@ package "Exam Grading Service" {
   AssignmentController ..> AssignmentService
   AssignmentService ..> GradingRepository
   AssignmentService ..> SubmissionClient
-  AssignmentService ..> ReviewClient
+  AssignmentService ..> IdentityClient
+  AssignmentService ..> RubricFileStorage
+  AssignmentService ..> OutboxPublisher
   GradingRepository ..> GradingAssignment
   GradingRepository ..> GradingAttempt
   GradingRepository ..> QuestionScore

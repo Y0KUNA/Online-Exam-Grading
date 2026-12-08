@@ -47,8 +47,10 @@ Mỗi WP kết thúc bằng một commit/PR riêng để dễ review.
 | Exam/rubric/question/template/roster/grader registry | ✔ | ✘ | ✘ |
 | Upload init/complete/retry, **thay file scan**, danh sách submission/phiên bản file, SSE | ✔ | ✘ | ✘ |
 | `files/ORIGINAL|ANONYMIZED/access` (public) | ✔ | ✘ | ✘ (COUNCIL nhận URL ANONYMIZED trong chi tiết Review) |
-| Bulk assignment, hủy assignment | ✔ | ✘ | ✘ |
-| `SINGLE_REVIEW` assignment, `retry`/`replace-file` cho Review | ✔ (chỉ khi Review `ACTION_AUTHORIZED` đúng hành động) | ✘ | ✘ |
+| Bulk assignment | ✘ | ✘ | ✔ |
+| Hủy assignment | ✔ | ✘ | ✘ |
+| `SINGLE_REVIEW` assignment | ✘ | ✘ | ✔ (chỉ khi Review `ACTION_AUTHORIZED` đúng hành động) |
+| `retry`/`replace-file` cho Review | ✔ (chỉ khi Review `ACTION_AUTHORIZED` đúng hành động) | ✘ | ✘ |
 | `GET /grading/assignments`, attempts, scores, confirm, context | ✘ | ✔ (chỉ bài được giao) | ✘ |
 | `POST /submissions/{id}/reviews` loại `GRADER_FLAG` | ✘ | ✔ (chỉ bài được giao) | ✘ |
 | `POST /submissions/{id}/remark`, `reviews/{id}/withdraw` | ✔ | ✘ | ✘ |

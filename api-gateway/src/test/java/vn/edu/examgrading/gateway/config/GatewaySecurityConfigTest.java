@@ -105,23 +105,23 @@ class GatewaySecurityConfigTest {
     }
 
     @Test
-    void assignmentIsOfficeOnly() {
+    void assignmentIsCouncilOnly() {
         String uri = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/assignments";
-        stubJwt("EXAM_OFFICE");
+        stubJwt("COUNCIL");
         webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
             .exchange().expectStatus().isNotFound();
-        stubJwt("COUNCIL");
+        stubJwt("EXAM_OFFICE");
         webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
             .exchange().expectStatus().isForbidden();
     }
 
     @Test
-    void reviewAssignmentIsOfficeOnly() {
+    void reviewAssignmentIsCouncilOnly() {
         String uri = "/api/v1/submissions/" + java.util.UUID.randomUUID() + "/assignments";
-        stubJwt("EXAM_OFFICE");
+        stubJwt("COUNCIL");
         webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
             .exchange().expectStatus().isNotFound();
-        stubJwt("COUNCIL");
+        stubJwt("EXAM_OFFICE");
         webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
             .exchange().expectStatus().isForbidden();
     }
@@ -211,9 +211,10 @@ class GatewaySecurityConfigTest {
     }
 
     @Test
-    void submissionAssignments_officeOnly() {
+    void submissionAssignments_councilOnly() {
         String uri = "/api/v1/submissions/" + java.util.UUID.randomUUID() + "/assignments";
-        post(uri, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
+        post(uri, "COUNCIL").exchange().expectStatus().isNotFound();
+        post(uri, "EXAM_OFFICE").exchange().expectStatus().isForbidden();
         post(uri, "GRADER").exchange().expectStatus().isForbidden();
     }
 

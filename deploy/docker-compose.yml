@@ -167,6 +167,7 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
       IDENTITY_BASE_URL: http://identity-service:8081
+      EXAM_GRADING_BASE_URL: http://exam-grading-service:8083
       RESULT_REVIEW_BASE_URL: http://result-review-service:8084
       IDENTITY_HMAC_SECRET: ${IDENTITY_HMAC_SECRET}
       # Sign POST policies with the same endpoint and credentials as MinIO.

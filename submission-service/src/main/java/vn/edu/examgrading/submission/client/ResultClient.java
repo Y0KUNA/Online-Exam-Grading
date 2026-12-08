@@ -33,7 +33,10 @@ public class ResultClient {
     public void createReview(UUID submissionId, UUID examId, String technicalCode, String detail, String reason) {
         String url = resultReviewBaseUrl + "/internal/v1/reviews";
 
-        ReviewRequest request = new ReviewRequest(submissionId, examId, technicalCode, detail, reason, "VALIDATION_WORKER");
+        // review.created_by is a UUID. A worker has no user identity, so leave it
+        // null rather than sending a textual worker label that PostgreSQL cannot
+        // bind to the UUID column.
+        ReviewRequest request = new ReviewRequest(submissionId, examId, technicalCode, detail, reason, null);
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);

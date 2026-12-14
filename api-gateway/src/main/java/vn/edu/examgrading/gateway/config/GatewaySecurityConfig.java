@@ -34,9 +34,17 @@ public class GatewaySecurityConfig {
                 .pathMatchers("/api/v1/exams/*/candidates/**").hasRole("EXAM_OFFICE")
                 // G3: grader registry is EXAM_OFFICE-only for every method.
                 .pathMatchers("/api/v1/exams/*/graders", "/api/v1/exams/*/graders/**").hasRole("EXAM_OFFICE")
-                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions", "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
+                // Council may view the anonymous exam-level list only; submission
+                // details remain restricted to the exam office.
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions").hasAnyRole("EXAM_OFFICE", "COUNCIL")
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/grading-overview").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/**").hasAnyRole("EXAM_OFFICE", "GRADER", "COUNCIL")
                 .pathMatchers(HttpMethod.POST, "/api/v1/reviews/*/decision", "/api/v1/reviews/*/council-decision").hasRole("COUNCIL")
+                // Council owns both initial and regrade assignment decisions.
+                // These specific rules must precede the EXAM_OFFICE catch-all below.
+                .pathMatchers(HttpMethod.POST, "/api/v1/exams/*/assignments",
+                    "/api/v1/exams/*/assignments/bulk", "/api/v1/submissions/*/assignments").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.POST, "/api/v1/reviews/*/withdraw").hasRole("EXAM_OFFICE")
                 // R05: GRADER flag bài được phân công; REMARK vẫn bị cấm ở service layer.
                 .pathMatchers(HttpMethod.POST, "/api/v1/submissions/*/reviews").hasAnyRole("GRADER", "EXAM_OFFICE")

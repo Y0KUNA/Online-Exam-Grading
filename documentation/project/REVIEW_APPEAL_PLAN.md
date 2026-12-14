@@ -258,4 +258,3 @@ R05 (gateway — PUT /grading/** conflict là bug chặn GRADER, nên làm sớm
 | Q-R3 | Outbox §12 làm đầy đủ cho cả submission→identity release-binding (hiện đang sync best-effort)? | Chỉ làm cho các luồng spec liệt kê trong bảng §12; release-binding giữ nguyên cơ chế hiện tại + reconciler đã có |
 | Q-R4 | `POST /reviews/{id}/notes` public có trong spec không? | Không — chỉ gộp note qua grader-flag; nếu cần thêm sau |
 | Q-R5 | Export §9.4 đầy đủ (XLSX, mọi cột GK) nằm trong scope plan này? | Tách ticket riêng — độc lập với remark |
-

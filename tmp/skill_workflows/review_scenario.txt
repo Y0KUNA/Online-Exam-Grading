@@ -1,0 +1,29 @@
+1. Giang khao gui bao cao van de toi Exam Grading Service.
+2. Exam Grading Service goi graderFlag(submissionId, examId, graderId, reason) cua InternalReviewController.
+3. InternalReviewController goi openGraderFlag(submissionId, examId, graderId, reason) cua ReviewWorkflowService.
+4. ReviewWorkflowService goi findOpen(submissionId) cua ReviewRepository.
+5. ReviewRepository tra Review cho ReviewWorkflowService.
+6. ReviewWorkflowService goi constructor Review() cua Review.
+7. Review thuc thi constructor va dat status OPEN.
+8. Review tra Review cho ReviewWorkflowService.
+9. ReviewWorkflowService goi save(review) cua ReviewRepository.
+10. ReviewRepository tra Review cho ReviewWorkflowService.
+11. ReviewWorkflowService goi changeStatus(submissionId, REVIEW_REQUIRED) cua SubmissionReviewClient.
+12. SubmissionReviewClient goi REST toi Submission Service de cap nhat trang thai.
+13. SubmissionReviewClient tra void cho ReviewWorkflowService.
+14. ReviewWorkflowService tra Review cho InternalReviewController.
+15. InternalReviewController tra Review cho Exam Grading Service.
+16. Giang khao xac nhan mot luot cham tai Exam Grading Service.
+17. Exam Grading Service goi attemptConfirmed(submissionId) cua InternalReviewController.
+18. InternalReviewController goi evaluateAfterAttemptConfirmed(submissionId) cua ReviewWorkflowService.
+19. ReviewWorkflowService goi snapshot(submissionId) cua ExamGradingClient.
+20. ExamGradingClient goi REST toi Exam Grading Service de lay diem da xac nhan.
+21. ExamGradingClient tra String cho ReviewWorkflowService.
+22. ReviewWorkflowService goi findOpen(submissionId) cua ReviewRepository.
+23. ReviewRepository tra Review cho ReviewWorkflowService.
+24. ReviewWorkflowService goi save(review) cua ReviewRepository khi chenh lech vuot nguong.
+25. ReviewRepository tra Review cho ReviewWorkflowService.
+26. ReviewWorkflowService goi changeStatus(submissionId, REVIEW_REQUIRED) cua SubmissionReviewClient.
+27. SubmissionReviewClient tra void cho ReviewWorkflowService.
+28. ReviewWorkflowService tra void cho InternalReviewController.
+29. InternalReviewController tra void cho Exam Grading Service.

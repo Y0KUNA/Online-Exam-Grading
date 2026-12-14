@@ -1,0 +1,354 @@
+@startuml CurrentDatabaseERD
+title Online Exam Grading — Current physical database ERD
+
+' Source of truth: the latest Flyway migrations in each service.
+' Shared infrastructure tables (audit_log, idempotency_record) are deliberately
+' omitted so the diagram focuses on each service's business data model.
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam defaultFontName Arial
+skinparam classAttributeIconSize 0
+
+legend right
+  |= Marker |= Meaning |
+  | <b>PK</b> | Primary key |
+  | <b>FK</b> | Physical foreign key in this service database |
+  | <color:#666666>Dashed line</color> | Logical cross-service reference only |
+endlegend
+
+package "Identity Service" #E8F3FF {
+  entity "users" as id_users {
+    * user_id : uuid <<PK>>
+    --
+    username : varchar(100) <<UQ>>
+    password_hash : varchar(255)
+    full_name : varchar(255)
+    email : varchar(255) <<UQ>>
+    role : varchar(30)
+    is_active : boolean
+    last_login_at : timestamptz?
+    failed_login_count : int
+    locked_until : timestamptz?
+    must_change_password : boolean
+    created_at : timestamptz
+    updated_at : timestamptz
+  }
+
+  entity "graders" as id_graders {
+    * grader_id : uuid <<PK>>
+    --
+    user_id : uuid <<FK, UQ>>
+    role : varchar(30)
+    employee_code : varchar(50) <<UQ>>
+    phone : varchar(20)?
+    department : varchar(150)?
+    academic_title : varchar(100)?
+    created_at : timestamptz
+    updated_at : timestamptz
+  }
+
+  entity "candidate" as id_candidate {
+    * candidate_id : uuid <<PK>>
+    --
+    exam_id : uuid <<logical ref>>
+    candidate_number : varchar(80)
+    full_name : varchar(255)
+    class_name : varchar(120)?
+    created_at : timestamptz
+  }
+
+  entity "submission_binding" as id_binding {
+    * binding_id : uuid <<PK>>
+    --
+    exam_id : uuid
+    submission_id : uuid <<UQ, logical ref>>
+    candidate_id : uuid <<FK>>
+    status : binding_status
+    created_at : timestamptz
+    released_at : timestamptz?
+  }
+
+  entity "pseudonym" as id_pseudonym {
+    * pseudonym_id : uuid <<PK>>
+    --
+    exam_id : uuid
+    submission_id : uuid <<UQ, logical ref>>
+    candidate_id : uuid
+    value : varchar(64) <<UQ per exam>>
+    idempotency_key : varchar(255)
+    created_at : timestamptz
+  }
+
+  entity "pseudonym_history" as id_pseudonym_history {
+    * history_id : uuid <<PK>>
+    --
+    pseudonym_id : uuid <<FK>>
+    old_value : varchar(64)?
+    new_value : varchar(64)
+    changed_by : varchar(100)
+    reason : text
+    changed_at : timestamptz
+  }
+
+  id_users ||--o| id_graders : user_id / role
+  id_candidate ||--o{ id_binding : candidate_id + exam_id
+  id_pseudonym ||--o{ id_pseudonym_history : pseudonym_id
+}
+
+package "Exam Grading Service" #F4EFFF {
+  entity "exam" as gr_exam {
+    * exam_id : uuid <<PK>>
+    --
+    exam_code : varchar(40) <<UQ>>
+    name : varchar(255)
+    subject : varchar(255)
+    exam_time : timestamptz?
+    grade_level : varchar(120)?
+    scale : numeric(6,2)
+    cross_grading_enabled : boolean
+    grader_count : integer
+    difference_threshold : numeric(6,2)
+    status : varchar(24)
+    template_id : uuid <<logical ref>>
+    created_at : timestamptz
+    updated_at : timestamptz
+  }
+
+  entity "exam_question" as gr_question {
+    * question_id : uuid <<PK>>
+    --
+    exam_id : uuid <<FK>>
+    parent_question_id : uuid? <<FK>>
+    item_code : varchar(40)
+    order_no : integer
+    content : text
+    max_score : numeric(6,2)
+    required : boolean
+  }
+
+  entity "exam_grader" as gr_exam_grader {
+    * exam_id : uuid <<PK, FK>>
+    * user_id : uuid <<PK, logical ref>>
+  }
+
+  entity "rubric" as gr_rubric {
+    * rubric_id : uuid <<PK>>
+    --
+    exam_id : uuid <<FK>>
+    content : jsonb
+    status : varchar(16)
+    version : integer
+    file_name : varchar(255)?
+    object_key : varchar(512)? <<UQ>>
+    file_size_bytes : bigint?
+    content_type : varchar(100)?
+    upload_expires_at : timestamptz?
+    created_at : timestamptz
+  }
+
+  entity "grading_assignment" as gr_assignment {
+    * assignment_id : uuid <<PK>>
+    --
+    exam_id : uuid <<FK>>
+    submission_id : uuid <<logical ref>>
+    grader_id : uuid <<logical ref>>
+    status : varchar(24)
+    assigned_at : timestamptz
+  }
+
+  entity "grading_attempt" as gr_attempt {
+    * attempt_id : uuid <<PK>>
+    --
+    assignment_id : uuid <<FK>>
+    total_score : numeric(6,2)?
+    status : varchar(24)
+    confirmed_at : timestamptz?
+  }
+
+  entity "question_score" as gr_score {
+    * attempt_id : uuid <<PK, FK>>
+    * question_id : uuid <<PK, FK>>
+    --
+    score : numeric(6,2)
+    note : text?
+    needs_review : boolean
+  }
+
+  gr_exam ||--o{ gr_question : exam_id
+  gr_question ||--o{ gr_question : parent_question_id
+  gr_exam ||--o{ gr_exam_grader : exam_id
+  gr_exam ||--o{ gr_rubric : exam_id
+  gr_exam ||--o{ gr_assignment : exam_id
+  gr_assignment ||--o{ gr_attempt : assignment_id
+  gr_attempt ||--o{ gr_score : attempt_id
+  gr_question ||--o{ gr_score : question_id
+}
+
+package "Submission Service" #E9F8ED {
+  entity "paper_template" as sub_template {
+    * template_id : uuid <<PK>>
+    --
+    name : varchar(160)
+    page_width : numeric(8,2)
+    page_height : numeric(8,2)
+    mask : jsonb
+    active : boolean
+    description : varchar(500)?
+    source_pdf : bytea?
+    source_file_name : varchar(255)?
+    created_at : timestamptz
+  }
+
+  entity "submission" as sub_submission {
+    * submission_id : uuid <<PK>>
+    --
+    exam_id : uuid <<logical ref>>
+    template_id : uuid <<logical ref>>
+    status : varchar(32)
+    current_file_version : integer
+    progress : smallint
+    upload_expires_at : timestamptz?
+    declared_file_size_bytes : bigint?
+    object_key : varchar(512)?
+    file_size_bytes : bigint?
+    page_count : smallint?
+    failure_code : varchar(80)?
+    binding_released : boolean
+    finalized_at : timestamptz?
+    retention_deadline : timestamptz?
+    updated_at : timestamptz
+    version : integer
+  }
+
+  entity "exam_file" as sub_file {
+    * file_id : uuid <<PK>>
+    --
+    submission_id : uuid <<FK>>
+    type : varchar(16)
+    version : integer
+    size_bytes : bigint?
+    sha256 : varchar(64)?
+    is_current : boolean
+    object_key : varchar(512)?
+    created_at : timestamptz
+  }
+
+  entity "processing_job" as sub_job {
+    * job_id : uuid <<PK>>
+    --
+    submission_id : uuid <<FK>>
+    step : varchar(16)
+    file_version : integer
+    status : varchar(16)
+    attempt : integer
+    force : boolean
+    overwrite : boolean
+    template_id : uuid?
+    error_code : varchar(80)?
+    error_detail : text?
+    next_retry_at : timestamptz?
+    created_at : timestamptz
+    updated_at : timestamptz
+  }
+
+  entity "submission_event" as sub_event {
+    * event_id : bigserial <<PK>>
+    --
+    submission_id : uuid <<FK>>
+    exam_id : uuid <<logical ref>>
+    status : varchar(32)
+    progress : smallint
+    created_at : timestamptz
+  }
+
+  entity "submission_outbox" as sub_outbox {
+    * event_id : uuid <<PK>>
+    --
+    message_type : varchar(16)
+    payload : jsonb
+    status : varchar(16)
+    attempt : smallint
+    last_error : text?
+    created_at : timestamptz
+    sent_at : timestamptz?
+  }
+
+  sub_submission ||--o{ sub_file : submission_id
+  sub_submission ||--o{ sub_job : submission_id
+  sub_submission ||--o{ sub_event : submission_id
+}
+
+package "Result & Review Service" #FFF3E2 {
+  entity "review" as rr_review {
+    * review_id : uuid <<PK>>
+    --
+    submission_id : uuid <<logical ref>>
+    exam_id : uuid <<logical ref>>
+    reason_type : varchar(32)
+    reason : text
+    status : varchar(32)
+    technical_code : varchar(64)?
+    detail : jsonb?
+    opened_at : timestamptz
+    resolved_at : timestamptz?
+    version : integer
+  }
+
+  entity "review_note" as rr_note {
+    * note_id : uuid <<PK>>
+    --
+    review_id : uuid <<FK>>
+    grader_id : uuid? <<logical ref>>
+    note : text
+    created_at : timestamptz
+  }
+
+  entity "council_decision" as rr_decision {
+    * decision_id : uuid <<PK>>
+    --
+    review_id : uuid <<FK, UQ>>
+    decision_type : varchar(32)
+    final_score : numeric(6,2)?
+    reason : text
+    decided_at : timestamptz
+  }
+
+  entity "final_result" as rr_result {
+    * result_id : uuid <<PK>>
+    --
+    submission_id : uuid? <<logical ref>>
+    exam_id : uuid <<logical ref>>
+    final_score : numeric(6,2)
+    decision_source : varchar(32)
+    version : integer
+    is_current : boolean
+    finalized_at : timestamptz
+    retention_deadline : timestamptz
+    retention_hold : boolean
+    purge_status : varchar(20)
+  }
+
+  rr_review ||--o{ rr_note : review_id
+  rr_review ||--o| rr_decision : review_id
+}
+
+' Cross-service logical relationships. Databases remain independent.
+id_binding .. sub_submission : submission_id
+id_pseudonym .. sub_submission : submission_id
+gr_exam .. id_candidate : exam_id
+gr_exam .. sub_submission : exam_id
+sub_template .. gr_exam : template_id
+id_graders .. gr_assignment : grader_id
+id_users .. gr_exam_grader : user_id
+sub_submission .. rr_review : submission_id
+sub_submission .. rr_result : submission_id
+gr_exam .. rr_review : exam_id
+gr_exam .. rr_result : exam_id
+
+note bottom
+  This is a physical ERD as represented by the Flyway migrations.
+  Cross-service UUIDs are application-level references, not database foreign keys.
+end note
+@enduml

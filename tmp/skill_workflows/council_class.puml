@@ -1,0 +1,56 @@
+@startuml
+title Council Decision Class Diagram
+top to bottom direction
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam class { BackgroundColor #7ECEF4 }
+package "Result Review Service" {
+class ReviewController <<Controller>> {
+  +list(examId: UUID, status: String): List<Review>
+  +detail(reviewId: UUID): Review
+  +decide(reviewId: UUID, decisionType: String, finalScore: Decimal, reason: String): CouncilDecision
+}
+class ReviewService <<Service>> {
+  +listOpenReviews(examId: UUID, status: String): List<Review>
+  +getReviewDetail(reviewId: UUID): Review
+  +decide(reviewId: UUID, decisionType: String, finalScore: Decimal, reason: String): CouncilDecision
+}
+class ReviewRepository <<Repository>> {
+  +findById(reviewId: UUID): Review
+  +saveDecision(decision: CouncilDecision): CouncilDecision
+  +resolveReview(reviewId: UUID, status: String): void
+}
+class ExamGradingClient <<Client>> {
+  +snapshot(submissionId: UUID): String
+  +councilContext(submissionId: UUID): String
+}
+class SubmissionReviewClient <<Client>> {
+  +changeStatus(submissionId: UUID, newStatus: String): void
+}
+class Review <<Entity>> {
+  -reviewId: UUID
+  -submissionId: UUID
+  -reasonType: String
+  -status: String
+  -reason: String
+  -anonymizedFileAccessUrl: String <<Transient>>
+  -rubricPdfAccessUrl: String <<Transient>>
+  +Review()
+  +attachCouncilContext(): void
+}
+class CouncilDecision <<Entity>> {
+  -decisionId: UUID
+  -decisionType: String
+  -finalScore: Decimal
+  -reason: String
+  +CouncilDecision()
+}
+ReviewController ..> ReviewService
+ReviewService ..> ReviewRepository
+ReviewService ..> ExamGradingClient
+ReviewService ..> SubmissionReviewClient
+ReviewRepository ..> Review
+ReviewRepository ..> CouncilDecision
+Review "1" *-- "0..1" CouncilDecision : resolves >
+}
+@enduml

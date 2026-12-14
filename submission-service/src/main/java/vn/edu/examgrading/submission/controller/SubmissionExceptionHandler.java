@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -28,12 +29,14 @@ public class SubmissionExceptionHandler {
         String code = ex.getReason() == null ? "ERROR" : ex.getReason();
         String message = ex.getReason() == null ? "Request failed" : ex.getReason();
         return ResponseEntity.status(ex.getStatusCode())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError(code, message, requestId(request), Map.of()));
     }
 
     @ExceptionHandler(StorageUnavailableException.class)
     ResponseEntity<ApiError> storage(StorageUnavailableException ex, WebRequest request) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError("STORAGE_UNAVAILABLE", "Object storage is not reachable",
                         requestId(request), Map.of()));
     }

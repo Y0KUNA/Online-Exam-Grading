@@ -29,3 +29,5 @@ target/
 .gradle/
 **/build/
 **/bin/
+.skill/
+tmp/

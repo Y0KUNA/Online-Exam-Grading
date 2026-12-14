@@ -1,0 +1,30 @@
+@startuml
+title Regrade Assignment Sequence Diagram
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+actor ExamOffice
+boundary "Web Client" as WebClient
+control AssignmentController
+control AssignmentService
+database AssignmentRepository
+control SubmissionClient
+control ReviewClient
+entity GradingAssignment
+ExamOffice -> WebClient : 1. selectRegrade()
+WebClient -> AssignmentController : 2. assignReview(submissionId, graderId, reviewId)
+AssignmentController -> AssignmentService : 3. assignReview(submissionId, graderId, reviewId)
+AssignmentService -> ReviewClient : 4. requireRegradeAuthorization(reviewId, submissionId)
+ReviewClient -> ReviewClient : 5. requireRegradeAuthorization(reviewId, submissionId)
+ReviewClient --> AssignmentService : 6. void
+AssignmentService -> AssignmentRepository : 7. insertReviewAssignment(submissionId, graderId, reviewId)
+AssignmentRepository -> GradingAssignment : 8. GradingAssignment()
+GradingAssignment -> GradingAssignment : 9. GradingAssignment()
+GradingAssignment --> AssignmentRepository : 10. GradingAssignment
+AssignmentRepository --> AssignmentService : 11. GradingAssignment
+AssignmentService -> SubmissionClient : 12. changeStatus(submissionId, GRADING, progress)
+SubmissionClient -> SubmissionClient : 13. changeStatus(submissionId, GRADING, progress)
+SubmissionClient --> AssignmentService : 14. void
+AssignmentService --> AssignmentController : 15. GradingAssignment
+AssignmentController --> WebClient : 16. GradingAssignment
+@enduml

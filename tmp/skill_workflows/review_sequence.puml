@@ -1,0 +1,43 @@
+@startuml
+title Issue Reporting Sequence Diagram
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+actor Grader
+actor ExamGradingService
+control InternalReviewController
+control ReviewWorkflowService
+database ReviewRepository
+control ExamGradingClient
+control SubmissionReviewClient
+entity Review
+Grader -> ExamGradingService : 1. reportIssue()
+ExamGradingService -> InternalReviewController : 2. graderFlag(submissionId, examId, graderId, reason)
+InternalReviewController -> ReviewWorkflowService : 3. openGraderFlag(submissionId, examId, graderId, reason)
+ReviewWorkflowService -> ReviewRepository : 4. findOpen(submissionId)
+ReviewRepository --> ReviewWorkflowService : 5. Review
+ReviewWorkflowService -> Review : 6. Review()
+Review -> Review : 7. Review()
+Review --> ReviewWorkflowService : 8. Review
+ReviewWorkflowService -> ReviewRepository : 9. save(review)
+ReviewRepository --> ReviewWorkflowService : 10. Review
+ReviewWorkflowService -> SubmissionReviewClient : 11. changeStatus(submissionId, REVIEW_REQUIRED)
+SubmissionReviewClient -> SubmissionReviewClient : 12. changeStatus(submissionId, REVIEW_REQUIRED)
+SubmissionReviewClient --> ReviewWorkflowService : 13. void
+ReviewWorkflowService --> InternalReviewController : 14. Review
+InternalReviewController --> ExamGradingService : 15. Review
+Grader -> ExamGradingService : 16. confirmAttempt()
+ExamGradingService -> InternalReviewController : 17. attemptConfirmed(submissionId)
+InternalReviewController -> ReviewWorkflowService : 18. evaluateAfterAttemptConfirmed(submissionId)
+ReviewWorkflowService -> ExamGradingClient : 19. snapshot(submissionId)
+ExamGradingClient -> ExamGradingClient : 20. snapshot(submissionId)
+ExamGradingClient --> ReviewWorkflowService : 21. String
+ReviewWorkflowService -> ReviewRepository : 22. findOpen(submissionId)
+ReviewRepository --> ReviewWorkflowService : 23. Review
+ReviewWorkflowService -> ReviewRepository : 24. save(review)
+ReviewRepository --> ReviewWorkflowService : 25. Review
+ReviewWorkflowService -> SubmissionReviewClient : 26. changeStatus(submissionId, REVIEW_REQUIRED)
+SubmissionReviewClient --> ReviewWorkflowService : 27. void
+ReviewWorkflowService --> InternalReviewController : 28. void
+InternalReviewController --> ExamGradingService : 29. void
+@enduml

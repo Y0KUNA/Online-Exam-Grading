@@ -1,0 +1,88 @@
+@startuml IdentityServiceERD
+title Identity Service — Physical ERD
+hide circle
+skinparam linetype ortho
+skinparam classAttributeIconSize 0
+
+entity "users" as users {
+  * user_id : uuid <<PK>>
+  --
+  username : varchar(100) <<UQ>>
+  password_hash : varchar(255)
+  full_name : varchar(255)
+  email : varchar(255) <<UQ>>
+  role : varchar(30)
+  is_active : boolean
+  last_login_at : timestamptz?
+  failed_login_count : int
+  locked_until : timestamptz?
+  must_change_password : boolean
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "graders" as graders {
+  * grader_id : uuid <<PK>>
+  --
+  user_id : uuid <<FK, UQ>>
+  role : varchar(30)
+  employee_code : varchar(50) <<UQ>>
+  phone : varchar(20)?
+  department : varchar(150)?
+  academic_title : varchar(100)?
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "candidate" as candidate {
+  * candidate_id : uuid <<PK>>
+  --
+  exam_id : uuid <<external ref>>
+  candidate_number : varchar(80)
+  full_name : varchar(255)
+  class_name : varchar(120)?
+  created_at : timestamptz
+}
+
+entity "submission_binding" as binding {
+  * binding_id : uuid <<PK>>
+  --
+  exam_id : uuid
+  submission_id : uuid <<UQ, external ref>>
+  candidate_id : uuid <<FK>>
+  status : binding_status
+  created_at : timestamptz
+  released_at : timestamptz?
+}
+
+entity "pseudonym" as pseudonym {
+  * pseudonym_id : uuid <<PK>>
+  --
+  exam_id : uuid
+  submission_id : uuid <<UQ, external ref>>
+  candidate_id : uuid
+  value : varchar(64) <<UQ per exam>>
+  idempotency_key : varchar(255)
+  created_at : timestamptz
+}
+
+entity "pseudonym_history" as pseudonym_history {
+  * history_id : uuid <<PK>>
+  --
+  pseudonym_id : uuid <<FK>>
+  old_value : varchar(64)?
+  new_value : varchar(64)
+  changed_by : varchar(100)
+  reason : text
+  changed_at : timestamptz
+}
+
+users ||--o| graders : (user_id, role)
+candidate ||--o{ binding : (candidate_id, exam_id)
+pseudonym ||--o{ pseudonym_history : pseudonym_id
+
+note bottom
+  Omitted shared tables: audit_log, idempotency_record.
+  exam_id and submission_id are cross-service logical references.
+end note
+@enduml

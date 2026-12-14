@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import vn.edu.examgrading.submission.repository.PaperTemplateRepository.CropRegion;
+import vn.edu.examgrading.submission.repository.PaperTemplateRepository.RedactionRegion;
 
 /**
  * JDBC-backed implementation of {@link PaperTemplateRepository} (TICKET 03).
@@ -79,6 +81,9 @@ public class JdbcPaperTemplateRepository implements PaperTemplateRepository {
                 cutRegions.add(new PaperTemplateRepository.CutRegion(cut.path("page").asInt(),
                     new Region(cut.path("x").asDouble(), cut.path("y").asDouble(),
                         cut.path("width").asDouble(), cut.path("height").asDouble())));
+            }
+            if (cutRegions.isEmpty()) {
+                cutRegions.add(new PaperTemplateRepository.CutRegion(maskPage, maskRegion));
             }
             List<RedactionRegion> redactionRegions = new java.util.ArrayList<>();
             for (com.fasterxml.jackson.databind.JsonNode redaction : root.path("redactions")) {

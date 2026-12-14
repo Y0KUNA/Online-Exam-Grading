@@ -1,0 +1,28 @@
+@startuml
+title Bulk Assignment Sequence Diagram
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+actor ExamOffice
+boundary "Web Client" as WebClient
+control AssignmentController
+control AssignmentService
+database AssignmentRepository
+control SubmissionClient
+entity GradingAssignment
+ExamOffice -> WebClient : 1. selectAssignments()
+WebClient -> AssignmentController : 2. bulk(examId, submissionIds, graderIds)
+AssignmentController -> AssignmentService : 3. bulkAssign(examId, submissionIds, graderIds)
+AssignmentService -> AssignmentRepository : 4. findGradingConfiguration(examId)
+AssignmentRepository --> AssignmentService : 5. String
+AssignmentService -> AssignmentRepository : 6. insertBulkAssignment(examId, submissionId, graderId)
+AssignmentRepository -> GradingAssignment : 7. GradingAssignment()
+GradingAssignment -> GradingAssignment : 8. GradingAssignment()
+GradingAssignment --> AssignmentRepository : 9. GradingAssignment
+AssignmentRepository --> AssignmentService : 10. GradingAssignment
+AssignmentService -> SubmissionClient : 11. changeStatus(submissionId, GRADING, progress)
+SubmissionClient -> SubmissionClient : 12. changeStatus(submissionId, GRADING, progress)
+SubmissionClient --> AssignmentService : 13. void
+AssignmentService --> AssignmentController : 14. List<GradingAssignment>
+AssignmentController --> WebClient : 15. List<GradingAssignment>
+@enduml

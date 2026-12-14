@@ -31,7 +31,7 @@ public class AuthController {
     public void changePassword(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody ChangePasswordRequest request) { auth.changePassword(UUID.fromString(jwt.getSubject()), request.currentPassword(), request.newPassword()); }
     @PostMapping("/users") @PreAuthorize("hasRole('EXAM_OFFICE')")
     public ResponseEntity<UserCredentialsResponse> register(@Valid @RequestBody RegisterUserRequest request) { return ResponseEntity.status(HttpStatus.CREATED).body(auth.register(request)); }
-    @GetMapping("/users") @PreAuthorize("hasRole('EXAM_OFFICE')")
+    @GetMapping("/users") @PreAuthorize("hasAnyRole('EXAM_OFFICE', 'COUNCIL')")
     public List<UserResponse> listGraders(@RequestParam(defaultValue = "GRADER") UserRole role) {
         if (role != UserRole.GRADER) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "Only GRADER accounts can be listed here");
         return users.findByRoleAndActiveTrueOrderByFullNameAsc(UserRole.GRADER).stream().map(UserResponse::from).toList();

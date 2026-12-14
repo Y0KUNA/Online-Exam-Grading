@@ -1,0 +1,42 @@
+@startuml
+title Assignment Feature Class Diagram
+top to bottom direction
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam class { BackgroundColor #7ECEF4 }
+package "Exam Grading Service" {
+class AssignmentController <<Controller>> {
+  +bulk(examId: UUID, submissionIds: List<UUID>, graderIds: List<UUID>): List<GradingAssignment>
+  +assignReview(submissionId: UUID, graderId: UUID, reviewId: UUID): GradingAssignment
+}
+class AssignmentService <<Service>> {
+  +bulkAssign(examId: UUID, submissionIds: List<UUID>, graderIds: List<UUID>): List<GradingAssignment>
+  +assignReview(submissionId: UUID, graderId: UUID, reviewId: UUID): GradingAssignment
+}
+class AssignmentRepository <<Repository>> {
+  +findGradingConfiguration(examId: UUID): String
+  +insertBulkAssignment(examId: UUID, submissionId: UUID, graderId: UUID): GradingAssignment
+  +insertReviewAssignment(submissionId: UUID, graderId: UUID, reviewId: UUID): GradingAssignment
+}
+class SubmissionClient <<Client>> {
+  +changeStatus(submissionId: UUID, newStatus: String, progress: int): void
+}
+class ReviewClient <<Client>> {
+  +requireRegradeAuthorization(reviewId: UUID, submissionId: UUID): void
+}
+class GradingAssignment <<Entity>> {
+  -assignmentId: UUID
+  -submissionId: UUID
+  -graderId: UUID
+  -reviewId: UUID
+  -status: String
+  -isRegrade: boolean
+  +GradingAssignment()
+}
+AssignmentController ..> AssignmentService
+AssignmentService ..> AssignmentRepository
+AssignmentService ..> SubmissionClient
+AssignmentService ..> ReviewClient
+AssignmentRepository ..> GradingAssignment
+}
+@enduml

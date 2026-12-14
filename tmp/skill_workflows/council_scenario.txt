@@ -1,0 +1,40 @@
+1. Hội đồng chọn review cần xử lý trên Web Client.
+2. Web Client gọi detail() của ReviewController.
+3. ReviewController gọi getReviewDetail() của ReviewService.
+4. ReviewService gọi findById() của ReviewRepository.
+5. ReviewRepository truy vấn cơ sở dữ liệu theo reviewId.
+6. ReviewRepository gọi Review() của lớp Review.
+7. Review thực thi constructor và đóng gói dữ liệu review.
+8. Review trả Review cho ReviewRepository.
+9. ReviewRepository trả Review cho ReviewService.
+10. ReviewService gọi snapshot() của ExamGradingClient.
+11. ExamGradingClient gọi REST tới Exam Grading Service để lấy điểm ẩn danh.
+12. ExamGradingClient trả String cho ReviewService.
+13. ReviewService gọi councilContext() của ExamGradingClient.
+14. ExamGradingClient gọi REST tới Exam Grading Service để lấy bài làm ẩn danh, câu hỏi và rubric.
+15. ExamGradingClient trả String cho ReviewService.
+16. ReviewService gọi attachCouncilContext() của Review.
+17. Review gắn điểm ẩn danh, URL PDF bài làm và URL PDF rubric vào thuộc tính tạm thời.
+18. Review trả Review cho ReviewService.
+19. ReviewService trả Review cho ReviewController.
+20. ReviewController trả Review cho Web Client.
+21. Web Client hiển thị hồ sơ ẩn danh cho Hội đồng.
+22. Hội đồng nhập quyết định và lý do trên Web Client.
+23. Web Client gọi decide() của ReviewController.
+24. ReviewController gọi decide() của ReviewService.
+25. ReviewService kiểm tra trạng thái review, loại quyết định và thang điểm.
+26. ReviewService gọi CouncilDecision() của CouncilDecision.
+27. CouncilDecision thực thi constructor và đóng gói quyết định.
+28. CouncilDecision trả CouncilDecision cho ReviewService.
+29. ReviewService gọi saveDecision() của ReviewRepository.
+30. ReviewRepository ghi quyết định vào cơ sở dữ liệu.
+31. ReviewRepository trả CouncilDecision cho ReviewService.
+32. ReviewService gọi resolveReview() của ReviewRepository.
+33. ReviewRepository cập nhật trạng thái review trong cơ sở dữ liệu.
+34. ReviewRepository trả void cho ReviewService.
+35. ReviewService gọi changeStatus() của SubmissionReviewClient.
+36. SubmissionReviewClient gọi REST tới Submission Service để cập nhật trạng thái bài thi.
+37. SubmissionReviewClient trả void cho ReviewService.
+38. ReviewService trả CouncilDecision cho ReviewController.
+39. ReviewController trả CouncilDecision cho Web Client.
+40. Web Client hiển thị quyết định cho Hội đồng.

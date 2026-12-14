@@ -1,0 +1,16 @@
+1. Phong khao thi chon bai thi da duoc phe duyet cham lai tren Web Client.
+2. Web Client goi assignReview(submissionId, graderId, reviewId) cua AssignmentController.
+3. AssignmentController goi assignReview(submissionId, graderId, reviewId) cua AssignmentService.
+4. AssignmentService goi requireRegradeAuthorization(reviewId, submissionId) cua ReviewClient.
+5. ReviewClient goi REST toi Result Review Service de kiem tra phe duyet.
+6. ReviewClient tra void cho AssignmentService.
+7. AssignmentService goi insertReviewAssignment(submissionId, graderId, reviewId) cua AssignmentRepository.
+8. AssignmentRepository goi constructor GradingAssignment() cua GradingAssignment.
+9. GradingAssignment thuc thi constructor va dat isRegrade la true.
+10. GradingAssignment tra GradingAssignment cho AssignmentRepository.
+11. AssignmentRepository tra GradingAssignment cho AssignmentService.
+12. AssignmentService goi changeStatus(submissionId, GRADING, progress) cua SubmissionClient.
+13. SubmissionClient goi REST toi Submission Service de cap nhat trang thai.
+14. SubmissionClient tra void cho AssignmentService.
+15. AssignmentService tra GradingAssignment cho AssignmentController.
+16. AssignmentController tra GradingAssignment cho Web Client.

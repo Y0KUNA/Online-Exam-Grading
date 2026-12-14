@@ -147,4 +147,28 @@ class InternalReviewControllerTest {
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatusCode());
         assertEquals("UNSUPPORTED_REASON_TYPE", ex.getReason());
     }
+
+    @Test
+    void createReview_bindsCreatedByAsUuid() {
+        UUID actorId = UUID.randomUUID();
+        when(jdbc.queryForList(contains("FROM review"), eq(submissionId))).thenReturn(List.of());
+
+        Map<String, Object> result = controller.createReview(Map.of(
+            "submissionId", submissionId.toString(), "examId", examId.toString(),
+            "technicalCode", "TEMPLATE_SIZE_MISMATCH", "reason", "Template size mismatch",
+            "createdBy", actorId.toString()));
+
+        assertEquals("OPEN", result.get("status"));
+        verify(jdbc).update(contains("INSERT INTO review"), any(UUID.class), eq(submissionId), eq(examId),
+            eq("ANONYMIZATION"), eq("TEMPLATE_SIZE_MISMATCH"), isNull(),
+            eq("Template size mismatch"), eq(actorId));
+    }
+
+    @Test
+    void createReview_rejectsNonUuidCreatedBy() {
+        assertThrows(IllegalArgumentException.class, () -> controller.createReview(Map.of(
+            "submissionId", submissionId.toString(), "examId", examId.toString(),
+            "technicalCode", "TEMPLATE_SIZE_MISMATCH", "reason", "Template size mismatch",
+            "createdBy", "VALIDATION_WORKER")));
+    }
 }

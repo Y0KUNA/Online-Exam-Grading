@@ -1,0 +1,85 @@
+@startuml
+title Council Decision Sequence
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+actor Council
+boundary WebClient
+control ReviewController
+control ReviewService
+database ReviewRepository
+control ExamGradingClient
+control SubmissionReviewClient
+entity Review
+entity CouncilDecision
+Council -> WebClient : 1. Chọn review cần xử lý
+activate WebClient
+WebClient -> ReviewController : 2. detail()
+activate ReviewController
+ReviewController -> ReviewService : 3. getReviewDetail()
+activate ReviewService
+ReviewService -> ReviewRepository : 4. findById()
+activate ReviewRepository
+ReviewRepository -> ReviewRepository : 5. findById()
+ReviewRepository -> Review : 6. Review()
+activate Review
+Review -> Review : 7. Review()
+Review --> ReviewRepository : 8. Review
+deactivate Review
+ReviewRepository --> ReviewService : 9. Review
+deactivate ReviewRepository
+ReviewService -> ExamGradingClient : 10. snapshot()
+activate ExamGradingClient
+ExamGradingClient -> ExamGradingClient : 11. snapshot()
+ExamGradingClient --> ReviewService : 12. String
+deactivate ExamGradingClient
+ReviewService -> ExamGradingClient : 13. councilContext()
+activate ExamGradingClient
+ExamGradingClient -> ExamGradingClient : 14. councilContext()
+ExamGradingClient --> ReviewService : 15. String
+deactivate ExamGradingClient
+ReviewService -> Review : 16. attachCouncilContext()
+activate Review
+Review -> Review : 17. attachCouncilContext()
+Review --> ReviewService : 18. Review
+deactivate Review
+ReviewService --> ReviewController : 19. Review
+deactivate ReviewService
+ReviewController --> WebClient : 20. Review
+deactivate ReviewController
+WebClient --> Council : 21. Hiển thị hồ sơ ẩn danh
+deactivate WebClient
+Council -> WebClient : 22. Nhập quyết định và lý do
+activate WebClient
+WebClient -> ReviewController : 23. decide()
+activate ReviewController
+ReviewController -> ReviewService : 24. decide()
+activate ReviewService
+ReviewService -> ReviewService : 25. decide()
+ReviewService -> CouncilDecision : 26. CouncilDecision()
+activate CouncilDecision
+CouncilDecision -> CouncilDecision : 27. CouncilDecision()
+CouncilDecision --> ReviewService : 28. CouncilDecision
+deactivate CouncilDecision
+ReviewService -> ReviewRepository : 29. saveDecision()
+activate ReviewRepository
+ReviewRepository -> ReviewRepository : 30. saveDecision()
+ReviewRepository --> ReviewService : 31. CouncilDecision
+deactivate ReviewRepository
+ReviewService -> ReviewRepository : 32. resolveReview()
+activate ReviewRepository
+ReviewRepository -> ReviewRepository : 33. resolveReview()
+ReviewRepository --> ReviewService : 34. void
+deactivate ReviewRepository
+ReviewService -> SubmissionReviewClient : 35. changeStatus()
+activate SubmissionReviewClient
+SubmissionReviewClient -> SubmissionReviewClient : 36. changeStatus()
+SubmissionReviewClient --> ReviewService : 37. void
+deactivate SubmissionReviewClient
+ReviewService --> ReviewController : 38. CouncilDecision
+deactivate ReviewService
+ReviewController --> WebClient : 39. CouncilDecision
+deactivate ReviewController
+WebClient --> Council : 40. Hiển thị quyết định
+deactivate WebClient
+@enduml

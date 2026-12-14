@@ -1,0 +1,41 @@
+@startuml
+title Assignment Feature Sequence Diagram
+!theme plain
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+actor ExamOffice
+boundary "Web Client" as WebClient
+control AssignmentController
+control AssignmentService
+database AssignmentRepository
+control SubmissionClient
+control ReviewClient
+entity GradingAssignment
+ExamOffice -> WebClient : 1. selectAssignments()
+WebClient -> AssignmentController : 2. bulk(examId, submissionIds, graderIds)
+AssignmentController -> AssignmentService : 3. bulkAssign(examId, submissionIds, graderIds)
+AssignmentService -> AssignmentRepository : 4. findGradingConfiguration(examId)
+AssignmentRepository --> AssignmentService : 5. String
+AssignmentService -> AssignmentRepository : 6. insertBulkAssignment(examId, submissionId, graderId)
+AssignmentRepository -> GradingAssignment : 7. GradingAssignment()
+GradingAssignment -> GradingAssignment : 8. GradingAssignment()
+GradingAssignment --> AssignmentRepository : 9. GradingAssignment
+AssignmentRepository --> AssignmentService : 10. GradingAssignment
+AssignmentService -> SubmissionClient : 11. changeStatus(submissionId, GRADING, progress)
+SubmissionClient -> SubmissionClient : 12. changeStatus(submissionId, GRADING, progress)
+SubmissionClient --> AssignmentService : 13. void
+AssignmentService --> AssignmentController : 14. List<GradingAssignment>
+AssignmentController --> WebClient : 15. List<GradingAssignment>
+ExamOffice -> WebClient : 16. selectRegrade()
+WebClient -> AssignmentController : 17. assignReview(submissionId, graderId, reviewId)
+AssignmentController -> AssignmentService : 18. assignReview(submissionId, graderId, reviewId)
+AssignmentService -> ReviewClient : 19. requireRegradeAuthorization(reviewId, submissionId)
+ReviewClient -> ReviewClient : 20. requireRegradeAuthorization(reviewId, submissionId)
+ReviewClient --> AssignmentService : 21. void
+AssignmentService -> AssignmentRepository : 22. insertReviewAssignment(submissionId, graderId, reviewId)
+AssignmentRepository --> AssignmentService : 23. GradingAssignment
+AssignmentService -> SubmissionClient : 24. changeStatus(submissionId, GRADING, progress)
+SubmissionClient --> AssignmentService : 25. void
+AssignmentService --> AssignmentController : 26. GradingAssignment
+AssignmentController --> WebClient : 27. GradingAssignment
+@enduml

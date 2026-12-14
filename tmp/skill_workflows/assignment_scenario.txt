@@ -1,0 +1,27 @@
+1. Phong khao thi chon cac bai thi va giang khao tren Web Client.
+2. Web Client goi bulk(examId, submissionIds, graderIds) cua AssignmentController.
+3. AssignmentController goi bulkAssign(examId, submissionIds, graderIds) cua AssignmentService.
+4. AssignmentService goi findGradingConfiguration(examId) cua AssignmentRepository.
+5. AssignmentRepository tra String cho AssignmentService.
+6. AssignmentService goi insertBulkAssignment(examId, submissionId, graderId) cua AssignmentRepository.
+7. AssignmentRepository goi constructor GradingAssignment() cua GradingAssignment.
+8. GradingAssignment thuc thi constructor va dat status ASSIGNED.
+9. GradingAssignment tra GradingAssignment cho AssignmentRepository.
+10. AssignmentRepository tra GradingAssignment cho AssignmentService.
+11. AssignmentService goi changeStatus(submissionId, GRADING, progress) cua SubmissionClient.
+12. SubmissionClient goi REST toi Submission Service de cap nhat trang thai.
+13. SubmissionClient tra void cho AssignmentService.
+14. AssignmentService tra List<GradingAssignment> cho AssignmentController.
+15. AssignmentController tra List<GradingAssignment> cho Web Client.
+16. Phong khao thi chon phan cong cham lai.
+17. Web Client goi assignReview(submissionId, graderId, reviewId) cua AssignmentController.
+18. AssignmentController goi assignReview(submissionId, graderId, reviewId) cua AssignmentService.
+19. AssignmentService goi requireRegradeAuthorization(reviewId, submissionId) cua ReviewClient.
+20. ReviewClient goi REST toi Result Review Service de kiem tra phe duyet.
+21. ReviewClient tra void cho AssignmentService.
+22. AssignmentService goi insertReviewAssignment(submissionId, graderId, reviewId) cua AssignmentRepository.
+23. AssignmentRepository tra GradingAssignment cho AssignmentService.
+24. AssignmentService goi changeStatus(submissionId, GRADING, progress) cua SubmissionClient.
+25. SubmissionClient tra void cho AssignmentService.
+26. AssignmentService tra GradingAssignment cho AssignmentController.
+27. AssignmentController tra GradingAssignment cho Web Client.

@@ -103,7 +103,7 @@ public class ExamService {
         return Map.of("questionId", id, "examId", examId, "parentQuestionId", parentQuestionId == null ? "" : parentQuestionId, "itemCode", itemCode, "orderNo", orderNo, "maxScore", maxScore);
     }
 
-    /** Replaces a draft exam's rubric tree. Only leaves carry an editable maximum score. */
+    /** Replaces an exam's rubric tree. Only leaves carry an editable maximum score; the exam scale follows their total. */
     @Transactional
     public List<Map<String, Object>> replaceQuestionTree(UUID examId, Map<String, Object> body) {
         Object rawItems = body == null ? null : body.get("items");
@@ -111,7 +111,9 @@ public class ExamService {
         if (exams.assignmentCount(examId) > 0) throw new IllegalStateException("QUESTION_TREE_LOCKED_AFTER_ASSIGNMENT");
         exams.deleteQuestions(examId);
         int[] order = {0};
-        for (Object item : items) insertTreeItem(examId, null, map(item), order);
+        BigDecimal scale = BigDecimal.ZERO;
+        for (Object item : items) scale = scale.add(insertTreeItem(examId, null, map(item), order));
+        exams.updateScale(examId, scale);
         return questions(examId);
     }
 

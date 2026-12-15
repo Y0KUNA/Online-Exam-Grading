@@ -213,11 +213,11 @@ export default function useExamWorkspace() {
     return () => aborter.abort();
   }, [selectedExamId, revision, role, user?.userId]);
 
-  // Keep office projections current while validation/anonymization run in workers.
+  // Keep office and council projections current while workers and grading workflows change a submission.
   // The REST reload is intentional: it prevents an old replayed SSE event from
   // overwriting the current submission projection in local state.
   useEffect(() => {
-    if (!authToken || role !== "office" || !selectedExamId) return undefined;
+    if (!authToken || !["office", "council"].includes(role) || !selectedExamId) return undefined;
     const aborter = new AbortController();
     let reconnectTimer;
     let refreshTimer;
@@ -246,6 +246,9 @@ export default function useExamWorkspace() {
         if (!aborter.signal.aborted) reconnectTimer = setTimeout(connect, 3000);
       }
     };
+    // SSE only carries changes made after the connection is established. Reload
+    // the REST projection once so statuses changed before subscribing are shown.
+    scheduleRefresh();
     connect();
     return () => {
       aborter.abort();

@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.server.ResponseStatusException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.edu.examgrading.common.outbox.JdbcOutboxPublisher;
+import vn.edu.examgrading.common.api.BusinessRuleException;
 import vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest;
 import vn.edu.examgrading.examgrading.dto.SaveQuestionScoreRequest;
 import vn.edu.examgrading.examgrading.dto.SaveScoresRequest;
@@ -462,8 +463,10 @@ public class AssignmentService {
         }
         UUID examId = (UUID) attempt.get("examId");
         Map<UUID, BigDecimal> maximums = new java.util.HashMap<>();
-        jdbc.query("select q.question_id, q.max_score from exam_question q where q.exam_id=? and not exists (select 1 from exam_question child where child.parent_question_id=q.question_id)", rs -> {
+        Map<UUID, String> questionLabels = new java.util.HashMap<>();
+        jdbc.query("select q.question_id, q.item_code, q.order_no, q.max_score from exam_question q where q.exam_id=? and not exists (select 1 from exam_question child where child.parent_question_id=q.question_id)", rs -> {
             maximums.put((UUID) rs.getObject("question_id"), rs.getBigDecimal("max_score"));
+            questionLabels.put((UUID) rs.getObject("question_id"), "Câu " + rs.getInt("order_no"));
         }, examId);
         // FR-002: criterion maxScores per question, only loaded when a breakdown is submitted.
         Map<UUID, Map<UUID, BigDecimal>> criteriaMax = new java.util.HashMap<>();
@@ -471,8 +474,18 @@ public class AssignmentService {
         for (SaveScoresRequest.QuestionScore item : scores) {
             BigDecimal maximum = maximums.get(item.questionId());
             if (maximum == null) throw new IllegalArgumentException("question does not belong to this exam");
-            if (item.score() == null || item.score().signum() < 0 || item.score().compareTo(maximum) > 0) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_OUT_OF_RANGE");
+            if (item.score() == null) {
+                throw new BusinessRuleException(HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_OUT_OF_RANGE", Map.of(
+                    "questionId", item.questionId().toString(),
+                    "questionLabel", questionLabels.get(item.questionId()),
+                    "maxScore", maximum));
+            }
+            if (item.score().signum() < 0 || item.score().compareTo(maximum) > 0) {
+                throw new BusinessRuleException(HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_OUT_OF_RANGE", Map.of(
+                    "questionId", item.questionId().toString(),
+                    "questionLabel", questionLabels.get(item.questionId()),
+                    "score", item.score(),
+                    "maxScore", maximum));
             }
             String criterionScoresJson = validateCriterionScores(item, criteriaMax);
             String note = blankToNull(item.note());

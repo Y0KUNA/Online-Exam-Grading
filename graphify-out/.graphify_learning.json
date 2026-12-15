@@ -1,0 +1,91 @@
+{
+  "generated_at": "2026-12-09T05:13:54.807601+00:00",
+  "nodes": {
+    "exam_grading_service_src_main_java_vn_edu_examgrading_examgrading_service_assignmentservice_assignmentservice": {
+      "code_fingerprint": "dd7f3c8ff9744e40b735c60bbb858773b766f9e4f28cc1770ccb6ecc845a64f9",
+      "label": "AssignmentService",
+      "last": "2026-12-08T10:45:33.990543+00:00",
+      "provenance": [
+        {
+          "date": "2026-12-08T10:45:33.990543+00:00",
+          "outcome": "useful",
+          "q": "có cách nào để ví dụ 10 bài >=3 giám khảo mà không tạo N*10 không?"
+        },
+        {
+          "date": "2026-12-08T10:42:25.999499+00:00",
+          "outcome": "useful",
+          "q": "hiện tại hệ thống phân công chấm chéo như thế nào"
+        }
+      ],
+      "score": 1.964697985,
+      "source_file": "exam-grading-service/src/main/java/vn/edu/examgrading/examgrading/service/AssignmentService.java",
+      "status": "preferred",
+      "uses": 2
+    },
+    "exam_grading_service_src_main_java_vn_edu_examgrading_examgrading_service_docxrubricparser_docxrubricparser": {
+      "code_fingerprint": "59ba3d57c19611572c1a5501d85a15c1a0e6ee163e9e04ea3954a0c02ddfc6b8",
+      "label": "DocxRubricParser",
+      "last": "2026-12-09T05:11:29.472484+00:00",
+      "provenance": [
+        {
+          "date": "2026-12-09T05:11:29.472484+00:00",
+          "outcome": "useful",
+          "q": "hệ thống hiện tại có dùng apache poi hoặc apache pdf để xử lý file không"
+        }
+      ],
+      "score": 0.999961136,
+      "source_file": "exam-grading-service/src/main/java/vn/edu/examgrading/examgrading/service/DocxRubricParser.java",
+      "status": "tentative",
+      "uses": 1
+    },
+    "result_review_service_src_main_java_vn_edu_examgrading_resultreview_controller_internalreviewcontroller_internalreviewcontroller": {
+      "code_fingerprint": "e332e1fa1c5674a651d1026d4efe52cc7d28f5e165e8e8f0f27084f752e57cf1",
+      "label": "InternalReviewController",
+      "last": "2026-12-08T10:42:25.999499+00:00",
+      "provenance": [
+        {
+          "date": "2026-12-08T10:42:25.999499+00:00",
+          "outcome": "useful",
+          "q": "hiện tại hệ thống phân công chấm chéo như thế nào"
+        }
+      ],
+      "score": 0.9823243,
+      "source_file": "result-review-service/src/main/java/vn/edu/examgrading/resultreview/controller/InternalReviewController.java",
+      "status": "tentative",
+      "uses": 1
+    },
+    "result_review_service_src_main_java_vn_edu_examgrading_resultreview_service_exportservice_exportservice": {
+      "code_fingerprint": "c627c5d3623a3ab2b343fe2793925e7a365257e0f8c676c6ade626aa01e9a77f",
+      "label": "ExportService",
+      "last": "2026-12-09T05:11:29.472484+00:00",
+      "provenance": [
+        {
+          "date": "2026-12-09T05:11:29.472484+00:00",
+          "outcome": "useful",
+          "q": "hệ thống hiện tại có dùng apache poi hoặc apache pdf để xử lý file không"
+        }
+      ],
+      "score": 0.999961136,
+      "source_file": "result-review-service/src/main/java/vn/edu/examgrading/resultreview/service/ExportService.java",
+      "status": "tentative",
+      "uses": 1
+    },
+    "submission_service_src_main_java_vn_edu_examgrading_submission_messaging_validationworker_validationworker": {
+      "code_fingerprint": "d6a55c250ff366b14ecd44c4ed729b201dd8c647c35427600c9055ba5d03b62c",
+      "label": "ValidationWorker",
+      "last": "2026-12-09T05:11:29.472484+00:00",
+      "provenance": [
+        {
+          "date": "2026-12-09T05:11:29.472484+00:00",
+          "outcome": "useful",
+          "q": "hệ thống hiện tại có dùng apache poi hoặc apache pdf để xử lý file không"
+        }
+      ],
+      "score": 0.999961136,
+      "source_file": "submission-service/src/main/java/vn/edu/examgrading/submission/messaging/ValidationWorker.java",
+      "status": "tentative",
+      "uses": 1
+    }
+  },
+  "version": 1
+}

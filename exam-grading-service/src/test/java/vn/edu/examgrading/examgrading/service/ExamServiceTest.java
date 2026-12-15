@@ -187,6 +187,7 @@ class ExamServiceTest {
             Map.of("label", "A", "maxScore", "6"),
             Map.of("label", "B", "description", "phần B", "maxScore", "4"))));
 
+        verify(repository).updateScale(examId, new BigDecimal("10"));
         verify(repository, times(2)).insertCriterion(any(), any(), any(), any(), any(), anyInt());
     }
 

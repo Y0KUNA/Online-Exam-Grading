@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.server.ResponseStatusException;
 import vn.edu.examgrading.common.api.ApiError;
+import vn.edu.examgrading.common.api.BusinessErrorMessages;
 import vn.edu.examgrading.submission.storage.StorageUnavailableException;
 
 /**
@@ -27,7 +28,7 @@ public class SubmissionExceptionHandler {
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<ApiError> status(ResponseStatusException ex, WebRequest request) {
         String code = ex.getReason() == null ? "ERROR" : ex.getReason();
-        String message = ex.getReason() == null ? "Request failed" : ex.getReason();
+        String message = BusinessErrorMessages.messageFor(code);
         return ResponseEntity.status(ex.getStatusCode())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError(code, message, requestId(request), Map.of()));
@@ -37,7 +38,7 @@ public class SubmissionExceptionHandler {
     ResponseEntity<ApiError> storage(StorageUnavailableException ex, WebRequest request) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(new ApiError("STORAGE_UNAVAILABLE", "Object storage is not reachable",
+                .body(new ApiError("STORAGE_UNAVAILABLE", "Kho lưu trữ tệp hiện chưa sẵn sàng. Vui lòng thử lại sau.",
                         requestId(request), Map.of()));
     }
 

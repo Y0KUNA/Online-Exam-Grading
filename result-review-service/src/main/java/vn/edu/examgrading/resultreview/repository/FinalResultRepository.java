@@ -1,27 +1,53 @@
 package vn.edu.examgrading.resultreview.repository;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
 
-/** {@code final_result} rows that drive the §9.3 retention purge. */
-public interface FinalResultRepository {
+/** Persistence boundary for {@code final_result} and its retention lifecycle. */
+@Repository
+public class FinalResultRepository {
+    private final JdbcTemplate jdbc;
 
-    /** Current results past their retention deadline eligible for purge. */
-    List<PurgeCandidate> findPurgeCandidates(Instant now, int limit);
+    public FinalResultRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    /**
-     * Conditional claim PENDING|FAILED → IN_PROGRESS (guards the race with a
-     * remark setting retention_hold). Returns false when another runner or a
-     * remark window won.
-     */
-    boolean claimForPurge(UUID resultId);
+    public List<PurgeCandidate> findPurgeCandidates(Instant now, int limit) {
+        return jdbc.query("""
+            SELECT result_id, submission_id FROM final_result
+            WHERE is_current = true AND retention_hold = false AND retention_deadline <= ?
+              AND purge_status IN ('PENDING', 'FAILED')
+            ORDER BY retention_deadline LIMIT ?
+            """, this::mapCandidate, toOffset(now), limit);
+    }
 
-    /** All 4 PurgeReceipts DONE: mark PURGED and detach the submission link. */
-    void markPurged(UUID resultId);
+    public boolean claimForPurge(UUID resultId) {
+        return jdbc.update("""
+            UPDATE final_result SET purge_status = 'IN_PROGRESS'
+            WHERE result_id = ? AND is_current = true AND retention_hold = false
+              AND purge_status IN ('PENDING', 'FAILED')
+            """, resultId) > 0;
+    }
 
-    /** Any purge step failed — retried on the next scheduler run (§9.3). */
-    void markPurgeFailed(UUID resultId);
+    public void markPurged(UUID resultId) {
+        jdbc.update("UPDATE final_result SET purge_status = 'PURGED', submission_id = NULL WHERE result_id = ?", resultId);
+    }
 
-    record PurgeCandidate(UUID resultId, UUID submissionId) { }
+    public void markPurgeFailed(UUID resultId) {
+        jdbc.update("UPDATE final_result SET purge_status = 'FAILED' WHERE result_id = ? AND purge_status = 'IN_PROGRESS'", resultId);
+    }
+
+    private PurgeCandidate mapCandidate(ResultSet rs, int rowNum) throws SQLException {
+        return new PurgeCandidate(rs.getObject("result_id", UUID.class), rs.getObject("submission_id", UUID.class));
+    }
+
+    private OffsetDateTime toOffset(Instant instant) {
+        return instant == null ? null : instant.atOffset(java.time.ZoneOffset.UTC);
+    }
+
+    public record PurgeCandidate(UUID resultId, UUID submissionId) { }
 }

@@ -19,6 +19,8 @@ import org.springframework.http.ResponseEntity;
 import vn.edu.examgrading.common.outbox.JdbcOutboxPublisher;
 import vn.edu.examgrading.resultreview.client.ExamGradingClient;
 import vn.edu.examgrading.resultreview.client.PurgeClient;
+import vn.edu.examgrading.resultreview.repository.CouncilDecisionRepository;
+import vn.edu.examgrading.resultreview.repository.ReviewRepository;
 
 /** Council/office review projections. Candidate identity is never selected here. */
 @RestController
@@ -27,6 +29,8 @@ public class ReviewController {
     private static final String UNCLOSED_FIRST = "(case when status in ('OPEN','ACTION_AUTHORIZED') then 0 else 1 end)";
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final JdbcTemplate jdbc;
+    private final ReviewRepository reviewRepository;
+    private final CouncilDecisionRepository councilDecisionRepository;
     private final PurgeClient submissionClient;
     private final ExamGradingClient examGrading;
     private final JdbcOutboxPublisher outbox;
@@ -43,7 +47,9 @@ public class ReviewController {
             JdbcOutboxPublisher outbox,
             @Value("${app.remark.window-days:0}") int remarkWindowDays,
             @Value("${app.remark.allow-after-finalized:true}") boolean remarkAllowAfterFinalized) {
-        this.jdbc = jdbc; this.submissionClient = submissionClient; this.examGrading = examGrading;
+        this.jdbc = jdbc; this.reviewRepository = new ReviewRepository(jdbc);
+        this.councilDecisionRepository = new CouncilDecisionRepository(jdbc);
+        this.submissionClient = submissionClient; this.examGrading = examGrading;
         this.outbox = outbox;
         this.remarkWindowDays = remarkWindowDays;
         this.remarkAllowAfterFinalized = remarkAllowAfterFinalized;
@@ -249,8 +255,8 @@ public class ReviewController {
         UUID decisionId=UUID.randomUUID();
         // V5: decided_by = JWT sub; decision_source REMARK khi review là phúc khảo.
         String decisionSource = "REMARK".equals(reasonType) ? "REMARK" : "COUNCIL";
-        jdbc.update("insert into council_decision(decision_id,review_id,decision_type,final_score,reason,decided_by,decision_source) values (?,?,?,?,?,?,?)",
-            decisionId,reviewId,type,score,reason,actorIdFromJwt(authorization),decisionSource);
+        councilDecisionRepository.insert(decisionId, reviewId, type, score, reason,
+            actorIdFromJwt(authorization), decisionSource);
         if (dismiss || "SET_FINAL_SCORE".equals(type)) {
             jdbc.update("update review set status='RESOLVED',resolution_type=?,resolved_at=?,authorized_action=null,version=version+1 where review_id=?",
                 type, OffsetDateTime.now(), reviewId);
@@ -728,16 +734,11 @@ public class ReviewController {
         }
 
         // D-21/E-16: một Review chưa đóng tối đa — gộp lý do vào như một note.
-        var unclosed = jdbc.queryForList("""
-            select review_id from review
-            where submission_id=? and status in ('OPEN','ACTION_AUTHORIZED') limit 1
-            """, submissionId);
+        var unclosed = reviewRepository.findUnclosedBySubmission(submissionId);
         if (!unclosed.isEmpty()) {
             UUID reviewId = (UUID) unclosed.get(0).get("review_id");
-            jdbc.update("""
-                insert into review_note(note_id,review_id,author_id,author_label,text,created_at)
-                values(?,?,?,?,?,now())
-                """, UUID.randomUUID(), reviewId, graderId, graderLabel(submissionId, graderId), reason);
+            reviewRepository.addNote(UUID.randomUUID(), reviewId, graderId,
+                graderLabel(submissionId, graderId), reason);
             return ResponseEntity.ok(Map.of(
                 "reviewId", reviewId, "submissionId", submissionId, "merged", true));
         }
@@ -749,22 +750,14 @@ public class ReviewController {
         UUID examId = asUuid(submission.get("examId"));
         UUID reviewId = UUID.randomUUID();
         try {
-            jdbc.update("""
-                insert into review(review_id,submission_id,exam_id,reason_type,reason,status,created_by,opened_at)
-                values(?,?,?,'GRADER_FLAG',?,'OPEN',?,now())
-                """, reviewId, submissionId, examId, reason, graderId);
+            reviewRepository.insertGraderFlag(reviewId, submissionId, examId, reason, graderId);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             // Race: một request khác vừa mở review — gộp note thay vì lỗi.
-            var raced = jdbc.queryForList("""
-                select review_id from review
-                where submission_id=? and status in ('OPEN','ACTION_AUTHORIZED') limit 1
-                """, submissionId);
+            var raced = reviewRepository.findUnclosedBySubmission(submissionId);
             if (raced.isEmpty()) throw e;
             UUID rid = (UUID) raced.get(0).get("review_id");
-            jdbc.update("""
-                insert into review_note(note_id,review_id,author_id,author_label,text,created_at)
-                values(?,?,?,?,?,now())
-                """, UUID.randomUUID(), rid, graderId, graderLabel(submissionId, graderId), reason);
+            reviewRepository.addNote(UUID.randomUUID(), rid, graderId,
+                graderLabel(submissionId, graderId), reason);
             return ResponseEntity.ok(Map.of(
                 "reviewId", rid, "submissionId", submissionId, "merged", true));
         }

@@ -25,6 +25,8 @@ import vn.edu.examgrading.examgrading.dto.SingleReviewAssignmentRequest;
 import vn.edu.examgrading.examgrading.client.IdentityClient;
 import vn.edu.examgrading.examgrading.client.ResultClient;
 import vn.edu.examgrading.examgrading.client.SubmissionClient;
+import vn.edu.examgrading.examgrading.repository.AssignmentRepository;
+import vn.edu.examgrading.examgrading.repository.GradingAttemptRepository;
 import vn.edu.examgrading.examgrading.storage.RubricFileStorage;
 
 /** Owns local assignment and grading-attempt lifecycle data. */
@@ -34,6 +36,8 @@ public class AssignmentService {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcTemplate jdbc;
+    private final AssignmentRepository assignmentRepository;
+    private final GradingAttemptRepository attemptRepository;
     private final SubmissionClient submissions;
     private final RubricFileStorage rubricFiles;
     private final IdentityClient identity;
@@ -42,7 +46,9 @@ public class AssignmentService {
     @Autowired
     public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions, RubricFileStorage rubricFiles,
             IdentityClient identity, ResultClient resultClient, JdbcOutboxPublisher outbox) {
-        this.jdbc = jdbc; this.submissions = submissions; this.rubricFiles = rubricFiles;
+        this.jdbc = jdbc; this.assignmentRepository = new AssignmentRepository(jdbc);
+        this.attemptRepository = new GradingAttemptRepository(jdbc);
+        this.submissions = submissions; this.rubricFiles = rubricFiles;
         this.identity = identity; this.resultClient = resultClient; this.outbox = outbox;
     }
     /** Compatibility constructor for focused tests that do not use rubric PDFs or pseudonyms. */
@@ -68,7 +74,7 @@ public class AssignmentService {
         List<UUID> graders = request == null || request.graderIds() == null ? List.of() : request.graderIds();
         if (submissions.isEmpty() || graders.isEmpty()) throw new IllegalArgumentException("submissionIds and graderIds are required");
         if (new HashSet<>(submissions).size() != submissions.size() || new HashSet<>(graders).size() != graders.size()) throw new IllegalArgumentException("submissionIds and graderIds must not contain duplicates");
-        Map<String, Object> exam = jdbc.queryForMap("select cross_grading_enabled as \"crossGradingEnabled\",grader_count as \"graderCount\",status from exam where exam_id=?", examId);
+        Map<String, Object> exam = assignmentRepository.findGradingConfiguration(examId);
         // Q-08: bulk assignment is only allowed while the exam is ACTIVE.
         if (!"ACTIVE".equals(exam.get("status"))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "EXAM_NOT_ACTIVE");
@@ -78,7 +84,7 @@ public class AssignmentService {
         if ((cross && graders.size() != requiredGraders) || (!cross && graders.size() != 1)) throw new IllegalArgumentException("GRADER_COUNT_MISMATCH");
         // G3/Q-B1: once an exam registers graders, bulk assign only accepts
         // registry members; an empty registry keeps the legacy any-GRADER pool.
-        List<UUID> registered = jdbc.queryForList("select user_id from exam_grader where exam_id=?", UUID.class, examId);
+        List<UUID> registered = assignmentRepository.findRegisteredGraderIds(examId);
         if (!registered.isEmpty()) {
             HashSet<UUID> allowed = new HashSet<>(registered);
             for (UUID graderId : graders) {
@@ -91,7 +97,7 @@ public class AssignmentService {
         List<Map<String, Object>> created = new ArrayList<>();
         for (UUID submissionId : submissions) for (UUID graderId : graders) {
             UUID assignmentId = UUID.randomUUID();
-            jdbc.update("insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status) values(?,?,?,?, 'ASSIGNED')", assignmentId, examId, submissionId, graderId);
+            assignmentRepository.insertBulkAssignment(assignmentId, examId, submissionId, graderId);
             created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId, "graderId", graderId, "status", "ASSIGNED"));
         }
         // Submission owns the status rendered by the Exam Office. §12: the
@@ -365,30 +371,14 @@ public class AssignmentService {
 
     @Transactional
     public Map<String, Object> startAttempt(UUID assignmentId) {
-        List<Map<String, Object>> existing = jdbc.queryForList("""
-            select attempt_id as \"attemptId\",assignment_id as \"assignmentId\",status,
-                   attempt_no as \"attemptNo\",is_regrade as \"isRegrade\",rubric_id as \"rubricId\"
-            from grading_attempt where assignment_id=? order by attempt_no
-            """, assignmentId);
+        List<Map<String, Object>> existing = attemptRepository.findByAssignment(assignmentId);
         if (!existing.isEmpty()) return existing.getFirst();
         UUID attemptId = UUID.randomUUID();
         // attempt_no tăng dần trong assignment; is_regrade khi assignment gắn
         // review_id (SINGLE_REVIEW/REGRADE); rubric_id ghim rubric ACTIVE (D-07).
-        if (jdbc.update("""
-            insert into grading_attempt(attempt_id,assignment_id,status,attempt_no,is_regrade,rubric_id)
-            select ?, a.assignment_id, 'DRAFT',
-                   coalesce((select max(t.attempt_no) from grading_attempt t where t.assignment_id = a.assignment_id), 0) + 1,
-                   (a.review_id is not null),
-                   (select r.rubric_id from rubric r where r.exam_id = a.exam_id and r.status = 'ACTIVE'
-                      order by r.version desc limit 1)
-            from grading_assignment a where a.assignment_id = ?
-            """, attemptId, assignmentId) == 0) throw new IllegalArgumentException("assignment not found");
-        jdbc.update("update grading_assignment set status='IN_PROGRESS' where assignment_id=? and status='ASSIGNED'", assignmentId);
-        Map<String, Object> attempt = jdbc.queryForMap("""
-            select attempt_id as \"attemptId\",assignment_id as \"assignmentId\",status,
-                   attempt_no as \"attemptNo\",is_regrade as \"isRegrade\",rubric_id as \"rubricId\"
-            from grading_attempt where attempt_id=?
-            """, attemptId);
+        if (!attemptRepository.insertDraft(attemptId, assignmentId)) throw new IllegalArgumentException("assignment not found");
+        attemptRepository.markAssignmentInProgress(assignmentId);
+        Map<String, Object> attempt = attemptRepository.findSummary(attemptId);
         return attempt;
     }
 
@@ -491,10 +481,7 @@ public class AssignmentService {
             String note = blankToNull(item.note());
             boolean needsReview = Boolean.TRUE.equals(item.needsReview());
             total = total.add(item.score());
-            jdbc.update("""
-                insert into question_score(attempt_id,question_id,score,note,needs_review,criterion_scores) values(?,?,?,?,?,cast(? as jsonb))
-                on conflict(attempt_id,question_id) do update set score=excluded.score,note=excluded.note,needs_review=excluded.needs_review,criterion_scores=excluded.criterion_scores
-                """, attemptId, item.questionId(), item.score(), note, needsReview, criterionScoresJson);
+            attemptRepository.upsertQuestionScore(attemptId, item.questionId(), item.score(), note, needsReview, criterionScoresJson);
             // Q-04/ADR-018: needsReview kèm note không rỗng → Result tạo/gộp
             // Review GRADER_FLAG (T14). needsReview không note chỉ là cờ hiển thị.
             // §12: outbox event commits with the QuestionScore row.
@@ -512,8 +499,8 @@ public class AssignmentService {
                 }
             }
         }
-        total = jdbc.queryForObject("select coalesce(sum(score), 0) from question_score where attempt_id=?", BigDecimal.class, attemptId);
-        jdbc.update("update grading_attempt set total_score=? where attempt_id=?", total, attemptId);
+        total = attemptRepository.totalScore(attemptId);
+        attemptRepository.updateTotal(attemptId, total);
         return Map.of("attemptId", attemptId, "status", "DRAFT", "totalScore", total, "savedCount", scores.size());
     }
 

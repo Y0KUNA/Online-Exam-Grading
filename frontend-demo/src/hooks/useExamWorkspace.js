@@ -28,7 +28,9 @@ const listAllSubmissions = async (examId, options = {}) => {
     items.push(...toItems(payload));
     cursor = Array.isArray(payload) ? null : payload?.nextCursor;
   } while (cursor);
-  return items;
+  // A submission may be refreshed while cursor pages are loading. Render one
+  // current row per aggregate, never duplicate a file replacement/version.
+  return [...new Map(items.map((item) => [item.submissionId, item])).values()];
 };
 
 // The grading endpoint returns only anonymized assignment data. Keep the shape used
@@ -311,7 +313,12 @@ export default function useExamWorkspace() {
     submissions, reviews, results, templates, apiError, loading, revision, user,
     login, logout, createExam, exportResults, createTemplate, deleteTemplate,
     registerGrader: authApi.registerGrader,
-    openExam: (examId, destination = "exam") => { setSelectedExamId(examId); setPage(destination); },
+    openExam: (examId, destination = "exam") => {
+      // Do not render the previous exam's async projection under the newly
+      // selected exam header while its request is still in flight.
+      setSubmissions([]); setReviews([]); setResults([]);
+      setSelectedExamId(examId); setPage(destination);
+    },
     setPage, setCreating, setConfiguring,
     refreshExam: () => setRevision((value) => value + 1),
   };

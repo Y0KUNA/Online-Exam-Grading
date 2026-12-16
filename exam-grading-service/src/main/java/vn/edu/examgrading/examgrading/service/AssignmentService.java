@@ -96,9 +96,14 @@ public class AssignmentService {
 
         List<Map<String, Object>> created = new ArrayList<>();
         for (UUID submissionId : submissions) for (UUID graderId : graders) {
-            UUID assignmentId = UUID.randomUUID();
-            assignmentRepository.insertBulkAssignment(assignmentId, examId, submissionId, graderId);
-            created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId, "graderId", graderId, "status", "ASSIGNED"));
+            UUID assignmentId = assignmentRepository.restoreCancelledBulkAssignment(examId, submissionId, graderId);
+            boolean restored = assignmentId != null;
+            if (!restored) {
+                assignmentId = UUID.randomUUID();
+                assignmentRepository.insertBulkAssignment(assignmentId, examId, submissionId, graderId);
+            }
+            created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId,
+                "graderId", graderId, "status", "ASSIGNED", "restored", restored));
         }
         // Submission owns the status rendered by the Exam Office. §12: the
         // status call goes through the outbox in the same transaction; without
@@ -150,6 +155,16 @@ public class AssignmentService {
             int graderIndex = ((Number) scoreRow.get("graderIndex")).intValue() - 1;
             while (graderScores.size() <= graderIndex) graderScores.add(null);
             graderScores.set(graderIndex, scoreRow.get("score"));
+        }
+        Map<UUID, BigDecimal> finalScores = resultClient == null ? null : resultClient.finalScores(examId);
+        if (finalScores == null) finalScores = Map.of();
+        for (Map.Entry<UUID, Map<String, Object>> entry : bySubmission.entrySet()) {
+            BigDecimal finalScore = finalScores.get(entry.getKey());
+            if (finalScore != null) entry.getValue().put("finalScore", finalScore);
+        }
+        if (identity != null && !bySubmission.isEmpty()) {
+            Map<UUID, String> pseudonyms = identity.pseudonyms(new ArrayList<>(bySubmission.keySet()));
+            bySubmission.forEach((submissionId, item) -> item.put("pseudonym", pseudonyms.get(submissionId)));
         }
         return new ArrayList<>(bySubmission.values());
     }
@@ -372,7 +387,16 @@ public class AssignmentService {
     @Transactional
     public Map<String, Object> startAttempt(UUID assignmentId) {
         List<Map<String, Object>> existing = attemptRepository.findByAssignment(assignmentId);
-        if (!existing.isEmpty()) return existing.getFirst();
+        // CANCELLED work leaves its DRAFT attempt as DISCARDED for audit. A
+        // restored assignment must start a new attempt, not reopen that
+        // historical row and inherit its terminal status.
+        for (int index = existing.size() - 1; index >= 0; index--) {
+            Map<String, Object> attempt = existing.get(index);
+            String status = String.valueOf(attempt.get("status"));
+            if ("DRAFT".equals(status) || "CONFIRMED".equals(status)) {
+                return attempt;
+            }
+        }
         UUID attemptId = UUID.randomUUID();
         // attempt_no tăng dần trong assignment; is_regrade khi assignment gắn
         // review_id (SINGLE_REVIEW/REGRADE); rubric_id ghim rubric ACTIVE (D-07).

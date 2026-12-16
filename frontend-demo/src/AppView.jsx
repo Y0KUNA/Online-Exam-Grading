@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "./App.css";
@@ -268,7 +268,7 @@ function ExamCard({ item, open, council = false }) {
         <div>
           <p className="exam-id">{item.id}</p>
           <h3>{item.name}</h3>
-          <small>{item.subject}</small>
+          <small className="exam-subject">{item.subject}</small>
         </div>
         <i>→</i>
       </div>
@@ -531,38 +531,91 @@ function RegradeAssignmentModal({ review, close, refresh }) {
     <div className="actions"><Button type="button" className="secondary" onClick={close}>Hủy</Button><Button type="submit" disabled={saving || !graders.length}>{saving ? "Đang phân công…" : "Phân công phúc khảo"}</Button></div>
   </form></Modal>;
 }
-function GraderFlagDecisionModal({ review, close, startRegrade, refresh }) {
-  const [decisionType, setDecisionType] = useState("DISMISS");
+function ReplaceScanModal({ submission, review, close, refresh }) {
+  const [file, setFile] = useState(null);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const submit = async (event) => {
     event.preventDefault();
-    if (!reason.trim()) { setError("Hãy nêu căn cứ quyết định."); return; }
-    if (decisionType === "REGRADE") {
-      startRegrade();
-      return;
+    if (!(file instanceof File) || file.size === 0) { setError("Hãy chọn bản scan PDF thay thế."); return; }
+    if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setError("Chỉ chấp nhận tệp PDF."); return;
     }
+    if (!reason.trim()) { setError("Hãy nêu lý do thay bản scan."); return; }
+    setSaving(true); setError("");
+    try {
+      await examApi.replaceSubmissionFile(submission.submissionId, file, reason.trim());
+      refresh(); close();
+    } catch (cause) { setError(cause.message || "Không thể thay bản scan."); }
+    finally { setSaving(false); }
+  };
+  return <Modal title="Thay bản scan bài thi" close={close}><form className="form" onSubmit={submit}>
+    <p>Thay bản scan cho bài {submission.pseudonym ?? submission.submissionId} theo quyết định của Hội đồng. Bài sẽ được kiểm tra và ẩn danh lại trước khi phân công chấm.</p>
+    <label className="upload"><b>{file?.name ?? "Chọn bản scan PDF mới"}</b><input type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)} required /></label>
+    <label className="feedback">Lý do thay bản scan<textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder={review?.reason ?? "Nêu lý do thay bản scan"} required /></label>
+    {error && <p className="form-error">{error}</p>}
+    <div className="actions"><Button type="button" className="secondary" onClick={close}>Hủy</Button><Button type="submit" disabled={saving}>{saving ? "Đang thay bản scan…" : "Tải lên và thay bản scan"}</Button></div>
+  </form></Modal>;
+}
+function ReviewDecisionModal({ review, close, refresh, startRegrade, startFinalScore }) {
+  const [detail, setDetail] = useState(null);
+  const [decisionType, setDecisionType] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const aborter = new AbortController();
+    setDetail(null); setDecisionType(""); setReason(""); setError("");
+    reviewApi.detail(review.reviewId, { signal: aborter.signal })
+      .then((next) => {
+        if (aborter.signal.aborted) return;
+        setDetail(next);
+        setDecisionType(next.allowedDecisions?.[0] ?? "");
+      })
+      .catch((cause) => { if (cause.name !== "AbortError") setError(cause.message || "Không thể tải thông tin review."); });
+    return () => aborter.abort();
+  }, [review.reviewId]);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!decisionType) { setError("Review này không còn quyết định khả dụng."); return; }
+    if (decisionType === "SET_FINAL_SCORE") { startFinalScore(detail ?? review); return; }
+    if (!reason.trim()) { setError("Hãy nêu căn cứ quyết định."); return; }
     setSaving(true); setError("");
     try {
       await reviewApi.decide(review.reviewId, { decisionType, reason: reason.trim() });
-      refresh(); close();
+      if (decisionType === "REGRADE") {
+        startRegrade({ ...review, status: "ACTION_AUTHORIZED", authorizedAction: "REGRADE" });
+      } else {
+        refresh(); close();
+      }
     } catch (cause) { setError(cause.message || "Không thể ghi nhận quyết định."); }
     finally { setSaving(false); }
   };
-  return <Modal title="Xử lý báo cáo của giám khảo" close={close}><form className="form" onSubmit={submit}>
-    <p>Báo cáo sẽ được lưu trong hồ sơ phúc khảo của bài này.</p>
+  const labels = {
+    DISMISS: "Bác review, tiếp tục quy trình",
+    REGRADE: "Chấp thuận chấm lại",
+    REPLACE_FILE: "Yêu cầu thay bản scan",
+    FORCE_ANONYMIZE: "Xử lý ngoại lệ mẫu và ẩn danh",
+    REPROCESS: "Xử lý lại ẩn danh",
+    SET_FINAL_SCORE: "Nhập và chốt điểm Hội đồng",
+  };
+  return <Modal title="Xử lý review" close={close}><form className="form" onSubmit={submit}>
+    {!detail && !error && <p>Đang tải các quyết định hợp lệ…</p>}
+    {detail && <><p><b>{detail.reasonType}</b>{detail.technicalCode ? ` · ${detail.technicalCode}` : ""}</p><p>{detail.reason}</p>
     <label>Quyết định
-      <select value={decisionType} onChange={(event) => setDecisionType(event.target.value)}>
-        <option value="DISMISS">Bác báo cáo, tiếp tục chấm</option>
-        <option value="REGRADE">Chấp thuận chấm lại</option>
-        <option value="REPLACE_FILE">Yêu cầu Phòng khảo thí thay bản scan</option>
+      <select value={decisionType} onChange={(event) => setDecisionType(event.target.value)} required>
+        {detail.allowedDecisions?.map((value) => <option key={value} value={value}>{labels[value] ?? value}</option>)}
       </select>
     </label>
-    <label className="feedback">Căn cứ quyết định<textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Nêu căn cứ xử lý báo cáo" required /></label>
+    {decisionType !== "SET_FINAL_SCORE" && <label className="feedback">Căn cứ quyết định<textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Nêu căn cứ xử lý review" required /></label>}
     {decisionType === "REPLACE_FILE" && <p>Phòng khảo thí sẽ nhận bài ở trạng thái chờ thay bản scan sau khi quyết định được ghi nhận.</p>}
+    {decisionType === "FORCE_ANONYMIZE" && <p>Phòng khảo thí sẽ thực hiện lại kiểm tra với quyền ngoại lệ mẫu.</p>}
+    {decisionType === "REPROCESS" && <p>Phòng khảo thí sẽ thực hiện lại bước ẩn danh.</p>}
+    {decisionType === "SET_FINAL_SCORE" && <p>Bước tiếp theo là đối chiếu bài chấm và nhập điểm chốt.</p>}
+    </>}
     {error && <p className="form-error">{error}</p>}
-    <div className="actions"><Button type="button" className="secondary" onClick={close}>Hủy</Button><Button type="submit" disabled={saving}>{saving ? "Đang ghi nhận…" : decisionType === "REGRADE" ? "Chọn giám khảo chấm lại" : "Xác nhận quyết định"}</Button></div>
+    <div className="actions"><Button type="button" className="secondary" onClick={close}>Hủy</Button><Button type="submit" disabled={saving || !detail}>{saving ? "Đang ghi nhận…" : decisionType === "REGRADE" ? "Chọn giám khảo chấm lại" : decisionType === "SET_FINAL_SCORE" ? "Nhập điểm Hội đồng" : "Xác nhận quyết định"}</Button></div>
   </form></Modal>;
 }
 function RemarkModal({ submission, close, opened }) {
@@ -595,6 +648,7 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
   const [candidateError, setCandidateError] = useState("");
   const [candidatesLoading, setCandidatesLoading] = useState(true);
   const [remarkingSubmission, setRemarkingSubmission] = useState(null);
+  const [replacingSubmission, setReplacingSubmission] = useState(null);
   useEffect(() => {
     const aborter = new AbortController();
     setCandidatesLoading(true); setCandidateError("");
@@ -611,14 +665,21 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
     return () => aborter.abort();
   }, [exam.examId, revision]);
   const statusText = { UPLOADING: "Đang tải lên", UPLOADED: "Đã tải lên · chờ kiểm tra", VALIDATING: "Đang kiểm tra PDF", ANONYMIZING: "Đang ẩn danh", READY_FOR_GRADING: "Sẵn sàng chấm", GRADING: "Đang chấm", REVIEW_REQUIRED: "Cần xử lý", FAILED: "Xử lý thất bại", COMPLETED: "Đã chấm", FINALIZED: "Đã chốt" };
-  const reviewBySubmission = new Map((reviews ?? []).map((review) => [review.submissionId, review]));
+  // Review API orders OPEN/ACTION_AUTHORIZED first. Keep that first entry so
+  // an older RESOLVED review cannot hide the live workflow for the same paper.
+  const reviewBySubmission = (reviews ?? []).reduce((bySubmission, review) => {
+    if (!bySubmission.has(review.submissionId)) bySubmission.set(review.submissionId, review);
+    return bySubmission;
+  }, new Map());
   const resultBySubmission = new Map((results ?? []).map((result) => [result.submissionId, result]));
   const rows = candidates.map((candidate) => {
     const binding = bindings.find((item) => item.candidateId === candidate.candidateId);
     const submission = binding ? submissions.find((item) => item.submissionId === binding.submissionId) : null;
     const review = submission ? reviewBySubmission.get(submission.submissionId) : null;
     const result = submission ? resultBySubmission.get(submission.submissionId) : null;
-    const issue = review ? `${review.reasonType}: ${review.reason}` : submission?.failureCode ?? '—';
+    // A resolved review is audit history, not a current problem with the paper.
+    const activeReview = ["OPEN", "ACTION_AUTHORIZED"].includes(review?.status);
+    const issue = activeReview ? `${review.reasonType}: ${review.reason}` : submission?.failureCode ?? '—';
     const score = result?.finalScore === null || result?.finalScore === undefined ? '—' : Number(result.finalScore).toFixed(2);
     return [candidate.candidateNumber, candidate.fullName, candidate.className ?? '—', submission?.updatedAt ? new Date(submission.updatedAt).toLocaleString("vi-VN") : uploadedCandidates[candidate.candidateNumber] ? "Vừa tải lên" : "—", statusText[submission?.status] ?? (uploadedCandidates[candidate.candidateNumber] ? "Đã nộp" : "Chưa upload bài"), issue, score];
   });
@@ -636,15 +697,6 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
           <div>
             <p className="exam-id">{exam.id} · ĐANG DIỄN RA</p>
             <h2>{exam.subject}</h2>
-          </div>
-          <div className="progress">
-            <b>
-              {exam.graded} / {exam.candidates}
-            </b>
-            <span>bài đã chấm</span>
-            <i>
-              <em />
-            </i>
           </div>
         </div>
         <Info exam={exam} />
@@ -676,11 +728,18 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
               const candidate = candidates.find((item) => item.candidateNumber === row[0]);
               const binding = candidate ? bindings.find((item) => item.candidateId === candidate.candidateId) : null;
               const submission = binding ? submissions.find((item) => item.submissionId === binding.submissionId) : null;
+              const review = submission ? reviewBySubmission.get(submission.submissionId) : null;
               const isUploading = uploadingCandidateId && uploadingCandidateId === candidate?.candidateId;
-              const canRetry = submission && ["FAILED", "REVIEW_REQUIRED", "VALIDATING"].includes(submission.status);
+              // A live review owns this state; recovering its job would strand
+              // the review in VALIDATING instead of REVIEW_REQUIRED.
+              const hasLiveReview = ["OPEN", "ACTION_AUTHORIZED"].includes(review?.status);
+              const canRetry = submission && !hasLiveReview && ["FAILED", "VALIDATING"].includes(submission.status);
               const canOpenRemark = submission && ["COMPLETED", "FINALIZED"].includes(submission.status);
+              const canReplaceFile = submission?.status === "REVIEW_REQUIRED" && review?.authorizedAction === "REPLACE_FILE";
+              const technicalRetry = submission?.status === "REVIEW_REQUIRED" && review?.status === "ACTION_AUTHORIZED"
+                && ["FORCE_ANONYMIZE", "REPROCESS"].includes(review.authorizedAction);
 
-              if (canRetry) return <div className="actions"><Button disabled={retryingSubmissionId === submission.submissionId} onClick={async () => { if (submission.status === "VALIDATING" && !window.confirm("Chỉ dùng khi job đã treo. Hệ thống sẽ gửi lại job validate hiện có. Tiếp tục?")) return; setRetryingSubmissionId(submission.submissionId); try { await examApi.retrySubmissionValidation(submission.submissionId, { recoverStalled: submission.status === "VALIDATING" }); setCandidateError(""); refresh(); } catch (cause) { setCandidateError(cause.message || "Không thể thử lại xử lý bài thi."); } finally { setRetryingSubmissionId(null); } }}>{retryingSubmissionId === submission.submissionId ? "Đang thử lại…" : submission.status === "VALIDATING" ? "Khôi phục job" : "Thử lại"}</Button>{submission.status === "REVIEW_REQUIRED" && <Button className="secondary" disabled={retryingSubmissionId === submission.submissionId} onClick={async () => { if (!window.confirm("Chỉ dùng khi phòng khảo thí xác nhận bài đúng mẫu nhưng kích thước scan lệch. Tiếp tục?")) return; setRetryingSubmissionId(submission.submissionId); try { await examApi.retrySubmissionValidation(submission.submissionId, { forceTemplateSize: true }); setCandidateError(""); refresh(); } catch (cause) { setCandidateError(cause.message || "Không thể thử lại có ngoại lệ."); } finally { setRetryingSubmissionId(null); } }}>Bỏ qua lệch mẫu</Button>}</div>;
+              if (canRetry || canReplaceFile || technicalRetry) return <div className="actions">{canReplaceFile && <Button onClick={() => setReplacingSubmission({ submission, review })}>Thay bản scan</Button>}{technicalRetry && <Button onClick={async () => { setRetryingSubmissionId(submission.submissionId); try { await examApi.retryReviewProcessing(submission.submissionId, { reviewId: review.reviewId, step: review.authorizedAction === "FORCE_ANONYMIZE" ? "VALIDATE" : "ANONYMIZE", force: review.authorizedAction === "FORCE_ANONYMIZE" }); setCandidateError(""); refresh(); } catch (cause) { setCandidateError(cause.message || "Không thể chạy lại xử lý đã được Hội đồng duyệt."); } finally { setRetryingSubmissionId(null); } }} disabled={retryingSubmissionId === submission.submissionId}>{retryingSubmissionId === submission.submissionId ? "Đang xử lý…" : review.authorizedAction === "FORCE_ANONYMIZE" ? "Xử lý ngoại lệ mẫu" : "Ẩn danh lại"}</Button>}{canRetry && <Button className={canReplaceFile || technicalRetry ? "secondary" : ""} disabled={retryingSubmissionId === submission.submissionId} onClick={async () => { if (submission.status === "VALIDATING" && !window.confirm("Chỉ dùng khi job đã treo. Hệ thống sẽ gửi lại job validate hiện có. Tiếp tục?")) return; setRetryingSubmissionId(submission.submissionId); try { await examApi.retrySubmissionValidation(submission.submissionId, { recoverStalled: submission.status === "VALIDATING" }); setCandidateError(""); refresh(); } catch (cause) { setCandidateError(cause.message || "Không thể thử lại xử lý bài thi."); } finally { setRetryingSubmissionId(null); } }}>{retryingSubmissionId === submission.submissionId ? "Đang thử lại…" : submission.status === "VALIDATING" ? "Khôi phục job" : "Thử lại"}</Button>}</div>;
               if (canOpenRemark) return <Button className="secondary" onClick={() => setRemarkingSubmission(submission)}>Mở phúc khảo</Button>;
 
               return (
@@ -724,6 +783,7 @@ function OfficeExam({ exam, back, finalize, exportResults, configure, revision, 
         </div>
       </main>
       {remarkingSubmission && <RemarkModal submission={remarkingSubmission} close={() => setRemarkingSubmission(null)} opened={refresh} />}
+      {replacingSubmission && <ReplaceScanModal submission={replacingSubmission.submission} review={replacingSubmission.review} close={() => setReplacingSubmission(null)} refresh={refresh} />}
     </>
   );
 }
@@ -808,7 +868,7 @@ function GraderHome({ exams, open, user }) {
             <div>
               <p className="exam-id">{exam.id}</p>
               <h2>{exam.name}</h2>
-              <p>{exam.subject} · Kỳ thi lúc {exam.time}</p>
+              <p><span className="exam-subject">{exam.subject}</span> · Kỳ thi lúc {exam.time}</p>
             </div>
             <div>
               <b>{count.toString().padStart(2, '0')}</b>
@@ -835,7 +895,7 @@ function PaperList({ exam, submissions, back, grade }) {
           <div>
             <p className="exam-id">{exam.id}</p>
             <h2>{exam.name}</h2>
-            <p>{exam.subject} · Điểm tối đa 10</p>
+            <p><span className="exam-subject">{exam.subject}</span> · Điểm tối đa 10</p>
           </div>
           <div className="badge">{completedCount.toString().padStart(2, '0')} / {papers.length.toString().padStart(2, '0')} hoàn thành</div>
         </div>
@@ -872,7 +932,7 @@ function Scan({ pseudonym, url }) {
 function RubricPdf({ url }) {
   return <div className="scan rubric-pdf-document"><div><strong>HƯỚNG DẪN CHẤM</strong></div>{url ? <iframe title="PDF hướng dẫn chấm" src={url} className="scan-pdf" /> : <article><h3>Chưa có PDF hướng dẫn chấm</h3></article>}</div>;
 }
-function Grading({ back, assignment, onCompleted, actionRef }) {
+function Grading({ back, assignment, onCompleted, actionRef, onToolbarChange }) {
   const [attemptId, setAttemptId] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [fileUrl, setFileUrl] = useState("");
@@ -901,17 +961,20 @@ function Grading({ back, assignment, onCompleted, actionRef }) {
       setFileUrl(context.anonymizedFileAccessUrl ?? "");
       setRubricUrl(context.rubricPdfAccessUrl ?? "");
       setScores(Object.fromEntries((detail.scores ?? []).map((item) => [item.questionId, item.score])));
-      setStatus(detail.attempt?.status ?? attempt.status);
+      const nextStatus = detail.attempt?.status ?? attempt.status;
+      setStatus(nextStatus);
+      onToolbarChange?.({ disabled: nextStatus === "CONFIRMED", completed: nextStatus === "CONFIRMED" });
     }).catch((cause) => {
       if (cause.name !== "AbortError") setError(cause.message || "Không thể tải lượt chấm.");
     });
     return () => aborter.abort();
-  }, [assignment?.assignmentId, assignment?.examId]);
+  }, [assignment?.assignmentId, assignment?.examId, onToolbarChange]);
   const total = leafQuestions.reduce((sum, question) => sum + Number(scores[question.questionId] ?? 0), 0);
   const maximum = leafQuestions.reduce((sum, question) => sum + Number(question.maxScore ?? 0), 0);
   const save = async (confirm, scoreBlanksAsZero = false) => {
     if (!attemptId || status === "CONFIRMED") return;
-    setSaving(true); setError("");
+    let confirmed = false;
+    setSaving(true); setError(""); onToolbarChange?.({ disabled: true, completed: false });
     try {
       await gradingApi.saveScores(attemptId, leafQuestions.map((question) => ({
         questionId: question.questionId,
@@ -921,10 +984,12 @@ function Grading({ back, assignment, onCompleted, actionRef }) {
       if (confirm) {
         const result = await gradingApi.confirmAttempt(attemptId);
         setStatus(result.status);
+        confirmed = result.status === "CONFIRMED";
+        onToolbarChange?.({ disabled: confirmed, completed: confirmed });
         onCompleted?.();
       }
     } catch (cause) { setError(cause.message || "Không thể lưu điểm."); }
-    finally { setSaving(false); }
+    finally { setSaving(false); if (!confirmed) onToolbarChange?.({ disabled: false, completed: false }); }
   };
   const requestComplete = () => {
     const incomplete = leafQuestions.filter((question) => isBlankScore(scores[question.questionId]));
@@ -1050,7 +1115,7 @@ function CouncilExamResources({ examId }) {
 function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
   const [assigning, setAssigning] = useState(false);
   const [regradeReview, setRegradeReview] = useState(null);
-  const [graderFlagReview, setGraderFlagReview] = useState(null);
+  const [reviewDecision, setReviewDecision] = useState(null);
   const scoreText = (score) => score === null || score === undefined ? "—" : Number(score).toFixed(2);
   const graderCount = exam.crossGradingEnabled ? Math.max(1, Number(exam.graderCount ?? 1)) : 1;
   const graderScore = (submission, index) => {
@@ -1063,18 +1128,22 @@ function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
     SCORE_DIFFERENCE: "Chênh lệch điểm",
     REMARK: "Yêu cầu phúc khảo",
     GRADER_FLAG: "Giám khảo báo vấn đề",
+    ANONYMIZATION: "Vấn đề ẩn danh",
   };
-  const reviewBySubmission = new Map(reviews.map((review) => [review.submissionId, review]));
-  const rows = submissions.map((submission, index) => {
+  // Review API orders OPEN/ACTION_AUTHORIZED first. Keep that first entry so
+  // an older RESOLVED review cannot hide the live workflow for the same paper.
+  const reviewBySubmission = reviews.reduce((bySubmission, review) => {
+    if (!bySubmission.has(review.submissionId)) bySubmission.set(review.submissionId, review);
+    return bySubmission;
+  }, new Map());
+  const rows = submissions.map((submission) => {
     const review = reviewBySubmission.get(submission.submissionId);
     const hasScoreDifference = review?.reasonType === "SCORE_DIFFERENCE";
     const hasFinalScore = review?.finalScore !== null && review?.finalScore !== undefined;
     const requiresScoreResolution = hasScoreDifference && review?.status !== "RESOLVED" && !hasFinalScore;
-    const isOpenGraderFlag = review?.status === "OPEN" && review.reasonType === "GRADER_FLAG";
-    const canAssignRegrade = review?.reasonType === "REMARK"
-      ? ["OPEN", "ACTION_AUTHORIZED"].includes(review.status)
-      : review?.reasonType === "GRADER_FLAG" && (review.status === "OPEN" || review.authorizedAction === "REGRADE");
-    const label = submission.pseudonym ?? `Bài ${String(index + 1).padStart(2, "0")}`;
+    const isOpenReview = review?.status === "OPEN";
+    const canAssignRegrade = review?.status === "ACTION_AUTHORIZED" && review.authorizedAction === "REGRADE";
+    const label = submission.pseudonym ?? submission.pseudonymValue ?? "—";
     const status = hasFinalScore
       ? "Đã chốt điểm"
       : requiresScoreResolution
@@ -1098,12 +1167,14 @@ function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
         : submission.completedGraderCount > 0
           ? "Đủ lượt chấm"
           : "Chưa phân công";
-    const issue = review
+    // Keep resolved reviews available in history/API, but do not present their
+    // old reason as an outstanding issue in the work queue.
+    const issue = ["OPEN", "ACTION_AUTHORIZED"].includes(review?.status)
       ? `${reviewReasonLabel[review.reasonType] ?? review.reasonType}${review.reason ? `: ${review.reason}` : ""}`
       : submission.failureCode ?? "—";
-    return { submission, review, hasScoreDifference, requiresScoreResolution, isOpenGraderFlag, canAssignRegrade, values: [label, ...Array.from({ length: graderCount }, (_, index) => graderScore(submission, index)), scoreText(review?.finalScore ?? submission.finalScore), status, issue] };
+    return { submission, review, hasScoreDifference, requiresScoreResolution, isOpenReview, canAssignRegrade, values: [label, ...Array.from({ length: graderCount }, (_, index) => graderScore(submission, index)), scoreText(review?.finalScore ?? submission.finalScore), status, issue] };
   });
-  const pendingReviewCount = rows.filter((row) => row.requiresScoreResolution).length;
+  const pendingReviewCount = rows.filter((row) => ["OPEN", "ACTION_AUTHORIZED"].includes(row.review?.status)).length;
   return (
     <>
       <Header crumb="HỘI ĐỒNG / KỲ THI" title="Kết quả chấm & rà soát">
@@ -1116,17 +1187,15 @@ function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
           <div>
             <p className="exam-id">{exam.id}</p>
             <h2>{exam.name}</h2>
-            <p>{exam.subject}</p>
+            <p className="exam-subject">{exam.subject}</p>
           </div>
           <div className="review-count">
             <b>{pendingReviewCount.toString().padStart(2, '0')}</b> cần xử lý
           </div>
         </div>
-        <Info exam={exam} />
-        <CouncilExamResources examId={exam.examId} />
         <section className="table-box">
           <div className="section-head">
-            <div><h2>Kết quả bài thi ẩn danh</h2><p>Số phách, điểm các giám khảo, điểm chốt, trạng thái và vấn đề cần xử lý.</p></div>
+            <div><h2>Kết quả bài thi ẩn danh</h2></div>
             <div className="actions" style={{ margin: 0 }}><Button onClick={() => setAssigning(true)}>Phân công chấm</Button></div>
           </div>
           <Table
@@ -1141,12 +1210,10 @@ function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
             rows={rows.map((row) => row.values)}
             statusAt={graderCount + 2}
             issueAt={graderCount + 3}
-            action={(_, index) => rows[index].isOpenGraderFlag
-              ? <Button onClick={() => setGraderFlagReview(rows[index].review)}>Xử lý báo cáo</Button>
+            action={(_, index) => rows[index].isOpenReview
+              ? <Button onClick={() => setReviewDecision(rows[index].review)}>Xử lý review</Button>
               : rows[index].canAssignRegrade
               ? <Button onClick={() => setRegradeReview(rows[index].review)}>Phân công phúc khảo</Button>
-              : rows[index].review?.status === "OPEN" && rows[index].hasScoreDifference
-                ? <Button className="link" onClick={() => grade(rows[index].review)}>Giải quyết bất đồng →</Button>
               : <span>—</span>}
           />
           {!rows.length && <p className="empty-state">Chưa có bài thi nào trong kỳ thi này.</p>}
@@ -1154,7 +1221,7 @@ function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
       </main>
       {assigning && <AssignmentModal exam={exam} submissions={submissions} close={() => setAssigning(false)} refresh={refresh} />}
       {regradeReview && <RegradeAssignmentModal review={regradeReview} close={() => setRegradeReview(null)} refresh={refresh} />}
-      {graderFlagReview && <GraderFlagDecisionModal review={graderFlagReview} close={() => setGraderFlagReview(null)} refresh={refresh} startRegrade={() => { setGraderFlagReview(null); setRegradeReview(graderFlagReview); }} />}
+      {reviewDecision && <ReviewDecisionModal review={reviewDecision} close={() => setReviewDecision(null)} refresh={refresh} startRegrade={(authorized) => { setReviewDecision(null); setRegradeReview(authorized); }} startFinalScore={(selected) => { setReviewDecision(null); grade(selected); }} />}
     </>
   );
 }
@@ -1192,7 +1259,9 @@ function CouncilDecision({ review, back, completed, actionRef, onToolbarChange }
     });
     return () => aborter.abort();
   }, [review?.reviewId]);
-  const attempts = detail?.attempts ?? [];
+  // The API supplies confirmed, live grader attempts. Keep this client-side
+  // guard as well so a stale response can never create a ghost GK button.
+  const attempts = (detail?.attempts ?? []).filter((attempt) => attempt.status === "CONFIRMED");
   const leaves = (items) => items.flatMap((item) => item.children?.length ? leaves(item.children) : [item]);
   const questions = leaves(detail?.questions ?? []);
   const selected = attempts[activeAttempt];
@@ -1231,6 +1300,7 @@ export default function AppView() {
   const [gradingAssignment, setGradingAssignment] = useState(null);
   const [councilReview, setCouncilReview] = useState(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [gradingToolbar, setGradingToolbar] = useState({ disabled: false, completed: false });
   const gradingActionRef = useRef({});
   const councilActionRef = useRef({});
   const [, setCouncilToolbarRevision] = useState(0);
@@ -1240,6 +1310,14 @@ export default function AppView() {
     login, logout, createExam, exportResults, createTemplate, deleteTemplate, registerGrader, openExam,
     setPage, setCreating, setConfiguring, refreshExam,
   } = workspace;
+  const updateGradingToolbar = useCallback((next) => {
+    setGradingToolbar((current) => current.disabled === next.disabled && current.completed === next.completed ? current : next);
+  }, []);
+  // A final rendering guard: async responses for a previous exam must never
+  // leak into the table of the currently selected exam.
+  const visibleSubmissions = submissions.filter((submission) =>
+    !selectedExam?.examId || submission.examId === selectedExam.examId,
+  );
   const noExamView = <><Header crumb="DỮ LIỆU KỲ THI" title="Chưa có kỳ thi" /><main className="content"><section className="table-box"><h2>Chưa có dữ liệu để hiển thị</h2><p>Danh sách kỳ thi sẽ xuất hiện tại đây khi máy chủ có dữ liệu phù hợp với quyền của bạn.</p></section></main></>;
   let view = !selectedExam && role !== "office" ? noExamView :
     role === "office" ? (
@@ -1248,7 +1326,7 @@ export default function AppView() {
           open={openExam}
           create={() => setCreating(true)}
         />}
-        final={<Finalize back={() => setPage("exam")} submissions={submissions} refresh={refreshExam} />}
+        final={<Finalize back={() => setPage("exam")} submissions={visibleSubmissions} refresh={refreshExam} />}
         templates={<TemplateList templates={templates} create={() => setCreatingTemplate(true)} remove={deleteTemplate} />}
         exam={<OfficeExam
           exam={selectedExam}
@@ -1257,7 +1335,7 @@ export default function AppView() {
           exportResults={exportResults}
           configure={() => setConfiguring(true)}
           revision={revision}
-          submissions={submissions}
+          submissions={visibleSubmissions}
           reviews={reviews}
           results={results}
           refresh={refreshExam}
@@ -1268,11 +1346,11 @@ export default function AppView() {
         home={<GraderHome exams={exams} user={user} open={(examId) => openExam(examId, "papers")} />}
         papers={<PaperList
           exam={selectedExam}
-          submissions={submissions}
+          submissions={visibleSubmissions}
           back={() => setPage("home")}
-          grade={(assignment) => { setGradingAssignment(assignment); setPage("grade"); }}
+          grade={(assignment) => { setGradingToolbar({ disabled: false, completed: false }); setGradingAssignment(assignment); setPage("grade"); }}
         />}
-        grading={<Grading assignment={gradingAssignment} back={() => setPage("papers")} onCompleted={refreshExam} actionRef={gradingActionRef} />}
+        grading={<Grading assignment={gradingAssignment} back={() => { setGradingToolbar({ disabled: false, completed: false }); setPage("papers"); }} onCompleted={refreshExam} actionRef={gradingActionRef} onToolbarChange={updateGradingToolbar} />}
       />
     ) : page === "decision" ? (
       <CouncilDecision review={councilReview} back={() => setPage("exam")} completed={() => { refreshExam(); setPage("exam"); }} actionRef={councilActionRef} onToolbarChange={() => setCouncilToolbarRevision((value) => value + 1)} />
@@ -1281,7 +1359,7 @@ export default function AppView() {
         home={<CouncilHome exams={exams} open={openExam} />}
         exam={<CouncilExam
         exam={selectedExam}
-        submissions={submissions}
+        submissions={visibleSubmissions}
         reviews={reviews}
         back={() => setPage("home")}
         grade={(review) => { setCouncilReview(review); setPage("decision"); }}
@@ -1300,7 +1378,7 @@ export default function AppView() {
         </button>
         <p className="side-label">KHÔNG GIAN LÀM VIỆC</p>
         <nav>{role === "office" ? <><button className={page === "templates" ? "" : "active"} onClick={() => setPage("home")}>Kỳ thi</button><button className={page === "templates" ? "active" : ""} onClick={() => setPage("templates")}>Quản lý mẫu giấy thi</button></> : <button className="active">{accessTypes[role].title}</button>}</nav>
-        {role === "grader" && page === "grade" && <div className="grading-sidebar-actions"><b>THAO TÁC CHẤM</b><button onClick={() => gradingActionRef.current.back?.()}>← Quay lại danh sách</button><button onClick={() => gradingActionRef.current.saveDraft?.()} disabled={gradingActionRef.current.disabled}>▣ Lưu nháp</button><button className="complete" onClick={() => gradingActionRef.current.complete?.()} disabled={gradingActionRef.current.disabled}>{gradingActionRef.current.completed ? "✓ Đã hoàn thành" : "✓ Hoàn thành lượt chấm"}</button><button className="report" onClick={() => gradingActionRef.current.report?.()}>⚑ Báo cáo vấn đề</button></div>}
+        {role === "grader" && page === "grade" && <div className="grading-sidebar-actions"><b>THAO TÁC CHẤM</b><button onClick={() => gradingActionRef.current.back?.()}>← Quay lại danh sách</button><button onClick={() => gradingActionRef.current.saveDraft?.()} disabled={gradingToolbar.disabled}>▣ Lưu nháp</button><button className="complete" onClick={() => gradingActionRef.current.complete?.()} disabled={gradingToolbar.disabled}>{gradingToolbar.completed ? "✓ Đã hoàn thành" : "✓ Hoàn thành lượt chấm"}</button><button className="report" onClick={() => gradingActionRef.current.report?.()}>⚑ Báo cáo vấn đề</button></div>}
         {role === "council" && page === "decision" && <div className="grading-sidebar-actions council-actions"><b>ĐỐI CHIẾU LƯỢT CHẤM</b><button onClick={() => councilActionRef.current.back?.()}>← Danh sách review</button>{(councilActionRef.current.attempts ?? []).map((attempt, index) => <button key={attempt.attemptId} className={councilActionRef.current.mode === "compare" && councilActionRef.current.activeAttempt === index ? "complete" : ""} onClick={() => councilActionRef.current.showAttempt?.(index)}>Xem điểm GK{index + 1} · {Number(attempt.totalScore).toFixed(2)}</button>)}<button className={councilActionRef.current.mode === "final" ? "complete" : ""} onClick={() => councilActionRef.current.enterFinal?.()}>✎ Nhập điểm cuối</button>{councilActionRef.current.mode === "final" && <button className="report" onClick={() => councilActionRef.current.saveFinal?.()} disabled={councilActionRef.current.saving || !councilActionRef.current.canSave}>{councilActionRef.current.saving ? "Đang lưu..." : "✓ Chốt điểm"}</button>}</div>}
         <div className="profile">
           <span className="avatar">

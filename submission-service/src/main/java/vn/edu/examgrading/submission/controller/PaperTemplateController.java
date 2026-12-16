@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -20,28 +19,21 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import vn.edu.examgrading.submission.repository.PaperTemplateManagementRepository;
 
 /** Stores immutable PDF paper templates and their normalized redaction rectangles. */
 @RestController
 @RequestMapping("/api/v1/paper-templates")
 public class PaperTemplateController {
     private static final long MAX_TEMPLATE_BYTES = 20L * 1024 * 1024;
-    private final JdbcTemplate jdbc;
+    private final PaperTemplateManagementRepository templates;
     private final ObjectMapper json;
 
-    public PaperTemplateController(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
+    public PaperTemplateController(PaperTemplateManagementRepository templates, ObjectMapper json) { this.templates = templates; this.json = json; }
 
     @GetMapping
     public List<Map<String, Object>> list() {
-        return jdbc.queryForList("""
-            select template_id as "templateId", name, description, page_width as "pageWidth", page_height as "pageHeight",
-                   case jsonb_typeof(mask)
-                     when 'array' then jsonb_array_length(mask)
-                     else coalesce((mask->>'maskCount')::integer, 1)
-                   end as "maskCount",
-                   active, created_at as "createdAt"
-            from paper_template where active=true order by created_at desc
-            """);
+        return templates.findActive();
     }
 
     @PostMapping(consumes = "multipart/form-data")
@@ -70,15 +62,15 @@ public class PaperTemplateController {
         validateCutRegions(cuts, crops);
         Map<String, Object> normalizedMask = normalizedMask(cuts, crops, pageInfo.pageCount());
         UUID id = UUID.randomUUID();
-        jdbc.update("insert into paper_template(template_id,name,description,page_width,page_height,mask,source_pdf,source_file_name,active) values(?,?,?,?,?,cast(? as jsonb),?,?,true)",
-                id, name, optional(data, "description"), pageInfo.width(), pageInfo.height(), json.writeValueAsString(normalizedMask), sourcePdf, file.getOriginalFilename());
-        return jdbc.queryForMap("select template_id as \"templateId\", name, description, page_width as \"pageWidth\", page_height as \"pageHeight\", (mask->>'maskCount')::integer as \"maskCount\", active, created_at as \"createdAt\" from paper_template where template_id=?", id);
+        templates.insert(id, name, optional(data, "description"), pageInfo.width(), pageInfo.height(),
+            json.writeValueAsString(normalizedMask), sourcePdf, file.getOriginalFilename());
+        return templates.findSummary(id);
     }
 
     @DeleteMapping("/{templateId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID templateId) {
-        int updated = jdbc.update("delete from paper_template where template_id=? and not exists (select 1 from submission where template_id=paper_template.template_id)", templateId);
+        int updated = templates.deleteUnused(templateId);
         if (updated == 0) throw new IllegalArgumentException("Mẫu không tồn tại hoặc đã được dùng cho bài thi nên không thể xóa.");
     }
 

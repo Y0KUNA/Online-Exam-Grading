@@ -69,4 +69,28 @@ public class HttpResultClient implements ResultClient {
         return http.exchange(baseUrl + "/internal/v1/reviews/" + reviewId + "/state",
             HttpMethod.GET, new HttpEntity<>(headers), Map.class).getBody();
     }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Map<UUID, java.math.BigDecimal> finalScores(UUID examId) {
+        Instant now = Instant.now();
+        UUID requestId = UUID.randomUUID();
+        String caller = "exam-grading-service";
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", caller);
+        headers.set("X-Service-Request-Id", requestId.toString());
+        headers.set("X-Service-Timestamp", now.toString());
+        headers.set("X-Service-Signature", HmacSigner.sign(secret, caller + "\n" + requestId + "\n" + now.toEpochMilli()));
+        Map<String, Object> body = http.exchange(
+            baseUrl + "/internal/v1/exams/" + examId + "/final-scores",
+            HttpMethod.GET, new HttpEntity<>(headers), Map.class).getBody();
+        if (body == null || !(body.get("items") instanceof java.util.List<?> items)) return Map.of();
+        Map<UUID, java.math.BigDecimal> result = new java.util.HashMap<>();
+        for (Object item : items) {
+            if (!(item instanceof Map<?, ?> row) || row.get("submissionId") == null || row.get("finalScore") == null) continue;
+            result.put(UUID.fromString(String.valueOf(row.get("submissionId"))),
+                new java.math.BigDecimal(String.valueOf(row.get("finalScore"))));
+        }
+        return result;
+    }
 }

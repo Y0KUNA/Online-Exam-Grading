@@ -63,8 +63,9 @@ public class InternalGradingController {
     }
 
     /**
-     * §9.1 input for Result: exam grading config + every attempt with its
-     * question scores. Result decides COMPLETED vs REVIEW_REQUIRED.
+     * §9.1 input for Result: exam grading config + valid confirmed grader
+     * attempts with their question scores. Discarded/cancelled work is audit
+     * history and must never appear as a zero-score grader in Council views.
      */
     @GetMapping("/submissions/{submissionId}/grading-snapshot")
     public Map<String, Object> gradingSnapshot(@PathVariable UUID submissionId,
@@ -89,7 +90,10 @@ public class InternalGradingController {
                    || row_number() over (partition by a.submission_id, (a.review_id is null)
                                          order by a.assigned_at, a.assignment_id) as "label"
             from grading_attempt t join grading_assignment a on a.assignment_id = t.assignment_id
-            where a.submission_id = ? order by t.confirmed_at nulls last, t.attempt_no
+            where a.submission_id = ?
+              and a.status <> 'CANCELLED'
+              and t.status = 'CONFIRMED'
+            order by t.confirmed_at nulls last, t.attempt_no
             """, submissionId);
         for (Map<String, Object> attempt : attempts) {
             attempt.put("questionScores", jdbc.queryForList("""

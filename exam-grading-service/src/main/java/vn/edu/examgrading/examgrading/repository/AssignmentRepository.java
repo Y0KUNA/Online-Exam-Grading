@@ -25,6 +25,22 @@ public class AssignmentRepository {
         jdbc.update("insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status) values(?,?,?,?, 'ASSIGNED')", assignmentId, examId, submissionId, graderId);
     }
 
+    /**
+     * Reuse cancelled initial-grading work for the same paper and grader. The
+     * partial unique index intentionally preserves that historical row, so a
+     * fresh INSERT would fail when a dismissed review returns the paper to
+     * GRADING. Review/regrade assignments are never restored here.
+     */
+    public UUID restoreCancelledBulkAssignment(UUID examId, UUID submissionId, UUID graderId) {
+        List<UUID> restored = jdbc.queryForList("""
+            update grading_assignment set status='ASSIGNED', assigned_at=now()
+            where exam_id=? and submission_id=? and grader_id=?
+              and review_id is null and status='CANCELLED'
+            returning assignment_id
+            """, UUID.class, examId, submissionId, graderId);
+        return restored.isEmpty() ? null : restored.getFirst();
+    }
+
     public int insertReviewAssignment(UUID assignmentId, UUID submissionId, UUID graderId, UUID reviewId) {
         return jdbc.update("""
             insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,review_id,is_regrade,status)

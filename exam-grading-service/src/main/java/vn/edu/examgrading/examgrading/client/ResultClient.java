@@ -23,4 +23,12 @@ public interface ResultClient {
      * before creating a SINGLE_REVIEW assignment (R00 task 7).
      */
     java.util.Map<String, Object> reviewState(UUID reviewId);
+
+    /**
+     * Current final scores by submission for one exam. This internal projection
+     * deliberately excludes candidate identity and any result-export fields.
+     */
+    default java.util.Map<UUID, java.math.BigDecimal> finalScores(UUID examId) {
+        return java.util.Map.of();
+    }
 }

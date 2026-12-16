@@ -1,6 +1,8 @@
 package vn.edu.examgrading.submission.client;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -118,6 +120,29 @@ public class IdentityClient {
             throw new org.springframework.web.server.ResponseStatusException(
                 e.getStatusCode(), e.getResponseBodyAsString());
         }
+    }
+
+    /**
+     * Anonymous batch projection used by exam submission lists. Unlike
+     * {@link #getSubmissionIdentity(UUID)}, this never transfers candidate PII.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<UUID, String> lookupPseudonyms(Collection<UUID> submissionIds) {
+        if (submissionIds == null || submissionIds.isEmpty()) return Map.of();
+        String url = identityBaseUrl + "/internal/v1/pseudonyms/lookup";
+        Map<String, Object> response = restTemplate.exchange(url, HttpMethod.POST,
+            new HttpEntity<>(Map.of("submissionIds", submissionIds), signedHeaders()), Map.class).getBody();
+        Map<UUID, String> result = new HashMap<>();
+        Object items = response == null ? null : response.get("items");
+        if (items instanceof java.util.List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> row && row.get("submissionId") != null) {
+                    result.put(UUID.fromString(String.valueOf(row.get("submissionId"))),
+                        row.get("pseudonym") == null ? null : String.valueOf(row.get("pseudonym")));
+                }
+            }
+        }
+        return result;
     }
 
     /**

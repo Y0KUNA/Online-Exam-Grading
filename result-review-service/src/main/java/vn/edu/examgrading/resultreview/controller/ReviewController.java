@@ -220,6 +220,14 @@ public class ReviewController {
         }
         BigDecimal score=body.get("finalScore")==null?null:new BigDecimal(body.get("finalScore").toString());
         if ("SET_FINAL_SCORE".equals(type) && (score==null || score.signum()<0)) throw new IllegalArgumentException("finalScore is required and must be non-negative");
+        UUID submissionId = (UUID) review.get("submission_id");
+        // Recover an old Office "restore job" click before the decision changes
+        // the review. In the usual REVIEW_REQUIRED state this is a no-op.
+        try {
+            submissionClient.restoreReviewHold(submissionId);
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_HOLD_RESTORE_FAILED");
+        }
         boolean dismiss = "DISMISS".equals(type);
         // T28 first: move the submission back to READY_FOR_GRADING (idempotent).
         // Only after that succeeds do we close the review — a failure here
@@ -227,7 +235,6 @@ public class ReviewController {
         if (dismiss && "ANONYMIZATION".equals(reasonType) && "MASK_INSUFFICIENT".equals(techCode)) {
             submissionClient.resumeGrading((UUID) review.get("submission_id"));
         }
-        UUID submissionId = (UUID) review.get("submission_id");
         // T23/§9.5.3: DISMISS trên review REMARK = bác phúc khảo — giống
         // withdraw: hủy regrade chưa CONFIRMED trước (idempotent, lỗi → review
         // vẫn OPEN để retry), submission về previous_status, gỡ retention_hold.
@@ -284,6 +291,12 @@ public class ReviewController {
         if ("SET_FINAL_SCORE".equals(type)) {
             outcome = statusEvent(outcome, submissionId, "COMPLETED", "REVIEW_REQUIRED",
                 100, "REVIEW_RESOLVED", "review-resolved:" + reviewId);
+        }
+        // A dismissed grader report releases the original assignment so the
+        // interrupted grading work can continue.
+        if (dismiss && "GRADER_FLAG".equals(reasonType)) {
+            outcome = statusEvent(outcome, submissionId, "GRADING", "REVIEW_REQUIRED",
+                100, "REVIEW_DISMISSED", "grader-flag-dismissed:" + reviewId);
         }
         if ("PENDING".equals(outcome.get("statusSync"))) {
             return ResponseEntity.accepted().body(outcome);

@@ -1,7 +1,10 @@
 import { request } from "./client";
 
 export const gradingApi = {
-  listSubmissions: (examId, options) => request(`/api/v1/exams/${examId}/submissions`, options),
+  listSubmissions: (examId, { cursor, ...options } = {}) => request(
+    `/api/v1/exams/${examId}/submissions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    options,
+  ),
   councilOverview: (examId, options) => request(`/api/v1/exams/${examId}/grading-overview`, options),
   assign: (examId, payload, options) => request(`/api/v1/exams/${examId}/assignments`, { ...options, method: "POST", body: payload }),
   assignReview: (submissionId, payload, options) => request(`/api/v1/submissions/${submissionId}/assignments`, { ...options, method: "POST", body: payload }),

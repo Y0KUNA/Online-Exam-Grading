@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -14,6 +15,7 @@ import vn.edu.examgrading.submission.domain.Submission;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
 import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 
 
 @Component
@@ -25,20 +27,28 @@ public class UploadCleanupJob {
     private final SubmissionRepositoryMarker submissionRepo;
     private final SubmissionEventRepository eventRepo;
     private final IdentityClient identityClient;
-    private final JdbcTemplate jdbcTemplate;
+    private final SubmissionAuditRepository auditRepository;
     private final Clock clock;
 
+    @Autowired
     public UploadCleanupJob(
             SubmissionRepositoryMarker submissionRepo,
             SubmissionEventRepository eventRepo,
             IdentityClient identityClient,
-            JdbcTemplate jdbcTemplate,
+            SubmissionAuditRepository auditRepository,
             Clock clock) {
         this.submissionRepo = submissionRepo;
         this.eventRepo = eventRepo;
         this.identityClient = identityClient;
-        this.jdbcTemplate = jdbcTemplate;
+        this.auditRepository = auditRepository;
         this.clock = clock;
+    }
+
+    /** Compatibility constructor for existing focused tests. */
+    public UploadCleanupJob(SubmissionRepositoryMarker submissionRepo,
+            SubmissionEventRepository eventRepo, IdentityClient identityClient,
+            JdbcTemplate jdbcTemplate, Clock clock) {
+        this(submissionRepo, eventRepo, identityClient, new SubmissionAuditRepository(jdbcTemplate), clock);
     }
 
     @Scheduled(cron = "${app.jobs.upload-cleanup-cron:0 */5 * * * *}")
@@ -65,9 +75,7 @@ public class UploadCleanupJob {
             return;
         }
         eventRepo.append(submissionId, SubmissionStatus.FAILED, 0);
-        jdbcTemplate.update(
-            "insert into audit_log(id,actor_id,action,entity_type,entity_id,detail) values (?,null,'SUBMISSION_STATUS_CHANGED','submission',?,?::jsonb)",
-            UUID.randomUUID(), submissionId,
+        auditRepository.append(null, "SUBMISSION_STATUS_CHANGED", submissionId,
             "{\"from\":\"UPLOADING\",\"to\":\"FAILED\",\"reasonCode\":\"" + FAILURE_CODE + "\"}");
         try {
             identityClient.releaseBinding(submissionId, FAILURE_CODE);

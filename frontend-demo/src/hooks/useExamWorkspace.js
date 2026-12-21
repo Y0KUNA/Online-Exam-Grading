@@ -317,7 +317,9 @@ export default function useExamWorkspace() {
       // Do not render the previous exam's async projection under the newly
       // selected exam header while its request is still in flight.
       setSubmissions([]); setReviews([]); setResults([]);
-      setSelectedExamId(examId); setPage(destination);
+      // Opening the same exam again keeps selectedExamId unchanged. Advance
+      // the revision so the detail-loading effect refetches its API data.
+      setSelectedExamId(examId); setRevision((value) => value + 1); setPage(destination);
     },
     setPage, setCreating, setConfiguring,
     refreshExam: () => setRevision((value) => value + 1),

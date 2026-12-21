@@ -100,6 +100,13 @@ public class ReviewController {
             nextCursor = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 (grp + "|" + ((java.sql.Timestamp) last.get("openedAt")).toInstant() + "|" + last.get("reviewId")).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
+        // A GRADER_FLAG that arrives after an open review is stored as a
+        // review_note, not as a second review. Include those notes in the list
+        // projection too: callers that render the work queue must not make the
+        // later grader reports disappear.
+        for (Map<String, Object> row : rows) {
+            row.put("notes", notesForReview((UUID) row.get("reviewId")));
+        }
         Map<String, Object> out = new java.util.HashMap<>();
         out.put("items", rows);
         out.put("nextCursor", nextCursor);
@@ -139,9 +146,7 @@ public class ReviewController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "REVIEW_NOT_FOUND");
         }
         review.put("detail", parseJson(review.get("detail")));
-        List<Map<String,Object>> notes = jdbc.queryForList(
-            "select author_id as \"authorId\",author_label as \"authorLabel\",text,created_at as \"createdAt\" from review_note where review_id=? order by created_at", reviewId);
-        review.put("notes", notes);
+        review.put("notes", notesForReview(reviewId));
         review.put("attempts", gradingAttempts((UUID) review.get("submissionId")));
         Map<String, Object> access = null;
         try {
@@ -151,6 +156,15 @@ public class ReviewController {
         review.put("anonymizedFileAccessExpiresAt", access == null ? null : access.get("expiresAt"));
         review.put("allowedDecisions", allowedFor(review));
         return review;
+    }
+
+    /** Notes are the merged reports from subsequent graders (D-21/E-16). */
+    private List<Map<String, Object>> notesForReview(UUID reviewId) {
+        return jdbc.queryForList("""
+            select author_id as "authorId", author_label as "authorLabel", text,
+                   created_at as "createdAt"
+            from review_note where review_id=? order by created_at
+            """, reviewId);
     }
 
     /** Attempts GK/CL from the grading snapshot; degrades to [] when unavailable. */

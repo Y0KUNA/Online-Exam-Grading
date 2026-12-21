@@ -94,13 +94,13 @@ class GatewaySecurityConfigTest {
     }
 
     @Test
-    void councilCanReadAnonymousExamSubmissionList_butNotEvents() {
+    void councilCanReadAnonymousExamSubmissionList_andEvents() {
         String base = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/submissions";
         get(base, "GRADER").exchange().expectStatus().isForbidden();
         get(base, "COUNCIL").exchange().expectStatus().isNotFound();
         get(base, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
         get(base + "/events", "GRADER").exchange().expectStatus().isForbidden();
-        get(base + "/events", "COUNCIL").exchange().expectStatus().isForbidden();
+        get(base + "/events", "COUNCIL").exchange().expectStatus().isNotFound();
         get(base + "/events", "EXAM_OFFICE").exchange().expectStatus().isNotFound();
     }
 

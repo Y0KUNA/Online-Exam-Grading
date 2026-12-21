@@ -1,0 +1,4 @@
+/* Keep the signed-in user's controls at the bottom of the full-height sidebar. */
+aside > .profile {
+  margin-top: auto;
+}

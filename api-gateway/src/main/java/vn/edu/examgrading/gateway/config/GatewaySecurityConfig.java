@@ -37,6 +37,7 @@ public class GatewaySecurityConfig {
                 // Council may view the anonymous exam-level list only; submission
                 // details remain restricted to the exam office.
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions").hasAnyRole("EXAM_OFFICE", "COUNCIL")
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/events").hasAnyRole("EXAM_OFFICE", "COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/grading-overview").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/**").hasAnyRole("EXAM_OFFICE", "GRADER", "COUNCIL")

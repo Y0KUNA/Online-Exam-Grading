@@ -8,14 +8,31 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler(BusinessRuleException.class)
+    ResponseEntity<ApiError> businessRule(BusinessRuleException ex, WebRequest request) {
+        return ResponseEntity.status(ex.status())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new ApiError(ex.code(), BusinessErrorMessages.messageFor(ex.code(), ex.details()),
+                        requestId(request), ex.details()));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    ResponseEntity<ApiError> status(ResponseStatusException ex, WebRequest request) {
+        String code = ex.getReason() == null ? "REQUEST_FAILED" : ex.getReason();
+        return ResponseEntity.status(ex.getStatusCode())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new ApiError(code, BusinessErrorMessages.messageFor(code), requestId(request), Map.of()));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<ApiError> invalid(IllegalArgumentException ex, WebRequest request) {
         return ResponseEntity.badRequest()
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(new ApiError("VALIDATION_ERROR", ex.getMessage(), requestId(request), Map.of()));
+                .body(new ApiError("VALIDATION_ERROR", "Dữ liệu gửi lên không hợp lệ.", requestId(request), Map.of()));
     }
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiError> unexpected(Exception ex, WebRequest request) {
@@ -24,7 +41,7 @@ public class GlobalExceptionHandler {
         // API's JSON envelope, so override that preset type before serialization.
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(new ApiError("INTERNAL_ERROR", "Unexpected server error", requestId(request), Map.of()));
+                .body(new ApiError("INTERNAL_ERROR", "Hệ thống gặp sự cố. Vui lòng thử lại sau.", requestId(request), Map.of()));
     }
     private String requestId(WebRequest request) {
         String value = request.getHeader("X-Request-Id");

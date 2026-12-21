@@ -118,7 +118,7 @@ paths:
           description: Danh sách submissionId phân cách bởi dấu phẩy
       responses:
         '200':
-          description: '{items:[{submissionId,pseudonym}]}' — submission không có phách bị bỏ qua
+          description: '{items:[{submissionId,pseudonym}]} — submission không có phách bị bỏ qua'
         '403':
           description: Invalid service signature or unknown caller
   /internal/v1/pseudonyms/lookup:

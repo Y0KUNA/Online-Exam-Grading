@@ -1,7 +1,10 @@
 import { request } from "./client";
 
 export const gradingApi = {
-  listSubmissions: (examId, options) => request(`/api/v1/exams/${examId}/submissions`, options),
+  listSubmissions: (examId, { cursor, ...options } = {}) => request(
+    `/api/v1/exams/${examId}/submissions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    options,
+  ),
   councilOverview: (examId, options) => request(`/api/v1/exams/${examId}/grading-overview`, options),
   assign: (examId, payload, options) => request(`/api/v1/exams/${examId}/assignments`, { ...options, method: "POST", body: payload }),
   assignReview: (submissionId, payload, options) => request(`/api/v1/submissions/${submissionId}/assignments`, { ...options, method: "POST", body: payload }),
@@ -11,6 +14,12 @@ export const gradingApi = {
   getAttemptContext: (attemptId, options) => request(`/api/v1/grading/attempts/${attemptId}/context`, options),
   saveScores: (attemptId, scores, options) => request(`/api/v1/grading/attempts/${attemptId}/scores`, { ...options, method: "PUT", body: { scores } }),
   confirmAttempt: (attemptId, options) => request(`/api/v1/grading/attempts/${attemptId}/confirm`, { ...options, method: "POST" }),
-  reportIssue: (attemptId, reason, options) => request(`/api/v1/grading/attempts/${attemptId}/review`, { ...options, method: "POST", body: { reason } }),
+  // A grader flag is a Result & Review concern.  The server validates that the
+  // current JWT holder has an active assignment for this submission.
+  reportIssue: (submissionId, reason, options) => request(`/api/v1/submissions/${submissionId}/reviews`, {
+    ...options,
+    method: "POST",
+    body: { reasonType: "GRADER_FLAG", reason },
+  }),
   finalize: (submissionId, options) => request(`/api/v1/submissions/${submissionId}/finalize`, { ...options, method: "POST" }),
 };

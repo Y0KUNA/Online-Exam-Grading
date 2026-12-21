@@ -187,6 +187,39 @@ public class InternalSubmissionController {
     }
 
     /**
+     * Restore the hold owned by an unclosed review after a processing recovery
+     * was started by mistake. Normal state transitions cannot express
+     * VALIDATING/ANONYMIZING -> REVIEW_REQUIRED; workers use guarded updates,
+     * so any in-flight message becomes harmless once this hold is restored.
+     */
+    @PostMapping("/{submissionId}/restore-review-hold")
+    public Map<String,Object> restoreReviewHold(@PathVariable UUID submissionId,
+        @RequestHeader("X-Service-Caller") String caller, @RequestHeader("X-Service-Request-Id") UUID requestId,
+        @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
+        verify(caller, requestId, timestamp, signature, Set.of("result-review-service"));
+        Map<String, Object> current;
+        try {
+            current = jdbc.queryForMap("select status,version from submission where submission_id=?", submissionId);
+        } catch (EmptyResultDataAccessException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        String status = String.valueOf(current.get("status"));
+        if ("REVIEW_REQUIRED".equals(status)) {
+            return jdbc.queryForMap("select submission_id as \"submissionId\",status,version from submission where submission_id=?", submissionId);
+        }
+        if (!Set.of("VALIDATING", "ANONYMIZING", "READY_FOR_GRADING", "FAILED").contains(status)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_HOLD_RESTORE_NOT_ALLOWED");
+        }
+        int moved = jdbc.update("""
+            update submission set status='REVIEW_REQUIRED', progress=100, version=version+1, updated_at=now()
+            where submission_id=? and status=?
+            """, submissionId, status);
+        if (moved == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "STATUS_VERSION_CONFLICT");
+        eventRepo.append(submissionId, SubmissionStatus.REVIEW_REQUIRED, 100);
+        return jdbc.queryForMap("select submission_id as \"submissionId\",status,version from submission where submission_id=?", submissionId);
+    }
+
+    /**
      * Presigned GET for a stored file (5 min). Internal callers already authorized
      * the end user; per spec this endpoint never grants ORIGINAL — only ANONYMIZED.
      * While an anonymized copy is being overwritten (VALIDATING/ANONYMIZING during

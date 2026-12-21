@@ -29,8 +29,8 @@ import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
 
 /**
  * SSE stream of submission status events for one exam (spec 05:
- * {@code GET /api/v1/exams/{examId}/submissions/events}). EXAM_OFFICE only —
- * enforced at the Gateway. Polls {@code submission_event} (the append-only log
+ * {@code GET /api/v1/exams/{examId}/submissions/events}). EXAM_OFFICE and
+ * COUNCIL — enforced at the Gateway. Polls {@code submission_event} (the append-only log
  * written before every status transition, §4.3) so reconnects replay from
  * {@code Last-Event-ID}. Heartbeat comment every 15s per spec.
  */

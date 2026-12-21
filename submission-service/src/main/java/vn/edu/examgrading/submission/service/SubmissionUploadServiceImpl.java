@@ -37,6 +37,7 @@ import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
 import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 import vn.edu.examgrading.submission.storage.ObjectKeyFactory;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway.StoredObject;
@@ -77,7 +78,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
     private final GradingClient gradingClient;
     private final RabbitTemplate rabbitTemplate;
     private final SubmissionOutbox outbox;
-    private final JdbcTemplate jdbcTemplate;
+    private final SubmissionAuditRepository auditRepository;
 
     public SubmissionUploadServiceImpl(
             SubmissionRepositoryMarker submissionRepo,
@@ -110,7 +111,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         this.gradingClient = gradingClient;
         this.rabbitTemplate = rabbitTemplate;
         this.outbox = outbox;
-        this.jdbcTemplate = jdbcTemplate;
+        this.auditRepository = new SubmissionAuditRepository(jdbcTemplate);
         this.uploadTtl = Duration.ofMinutes(uploadTtlMinutes);
     }
 
@@ -196,8 +197,17 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         String nextCursor = hasMore && !page.isEmpty()
             ? encodeCursor(page.get(page.size() - 1))
             : null;
+        Map<UUID, String> resolvedPseudonyms;
+        try {
+            resolvedPseudonyms = identityClient.lookupPseudonyms(page.stream()
+                .map(Submission::submissionId).toList());
+        } catch (Exception ignored) {
+            // The status list remains available if Identity is temporarily down.
+            resolvedPseudonyms = Map.of();
+        }
+        final Map<UUID, String> pseudonyms = resolvedPseudonyms;
         List<Map<String, Object>> items = page.stream()
-            .map(this::submissionToDetailMap)
+            .map(submission -> submissionToDetailMap(submission, pseudonyms.get(submission.submissionId())))
             .collect(Collectors.toList());
         return new SubmissionPageResponse(items, nextCursor);
     }
@@ -215,6 +225,11 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
      * Internal fields (objectKey/templateId/version/…) stay out (E-06: EXAM_OFFICE only).
      */
     private Map<String, Object> submissionToDetailMap(Submission s) {
+        return submissionToDetailMap(s, null);
+    }
+
+    /** Public anonymous projection — only the pseudonym is added, never PII. */
+    private Map<String, Object> submissionToDetailMap(Submission s, String pseudonym) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("submissionId", s.submissionId());
         result.put("examId", s.examId());
@@ -226,6 +241,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         if (s.failureCode() != null) {
             result.put("error", Map.of("code", s.failureCode(), "message", s.failureCode()));
         }
+        if (pseudonym != null) result.put("pseudonym", pseudonym);
         result.put("updatedAt", s.updatedAt());
         return result;
     }
@@ -249,9 +265,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
 
         // FR-019: ghép phách is a sensitive join — always audit the access.
         // Detail carries no PII (candidate fields/pseudonym stay out of the log).
-        jdbcTemplate.update(
-            "insert into audit_log(id,actor_id,action,entity_type,entity_id,detail) values (?,null,'SUBMISSION_IDENTITY_VIEWED','submission',?,?::jsonb)",
-            UUID.randomUUID(), submissionId,
+        auditRepository.append(null, "SUBMISSION_IDENTITY_VIEWED", submissionId,
             "{\"examId\":\"" + submission.examId() + "\"}");
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -291,9 +305,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw e;
         }
 
-        jdbcTemplate.update(
-            "insert into audit_log(id,actor_id,action,entity_type,entity_id,detail) values (?,null,'SUBMISSION_PSEUDONYM_CHANGED','submission',?,?::jsonb)",
-            UUID.randomUUID(), submissionId,
+        auditRepository.append(null, "SUBMISSION_PSEUDONYM_CHANGED", submissionId,
             "{\"examId\":\"" + submission.examId() + "\"}");
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -804,9 +816,8 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         ObjectStorageGateway.UploadTicket ticket = gateway.presignPost(objectKey, declared, uploadTtl);
 
         // Audit carries reason/version/actor only — never object key or URL (§4.4).
-        jdbcTemplate.update(
-            "insert into audit_log(id,actor_id,action,entity_type,entity_id,detail) values (?,?,'REPLACE_FILE_REQUESTED','submission',?,?::jsonb)",
-            UUID.randomUUID(), requestedBy.equals(NIL_ACTOR) ? null : requestedBy, submissionId,
+        auditRepository.append(requestedBy.equals(NIL_ACTOR) ? null : requestedBy,
+            "REPLACE_FILE_REQUESTED", submissionId,
             "{\"reason\":\"" + request.reason().trim().replace("\"", "'")
                 + "\",\"version\":" + version + "}");
 
@@ -912,9 +923,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         // actor = requested_by of the replacement (spec §4.4 audit fields);
         // detail carries reason/version only — never object key or URL.
         UUID auditActor = NIL_ACTOR.equals(replacement.requestedBy()) ? null : replacement.requestedBy();
-        jdbcTemplate.update(
-            "insert into audit_log(id,actor_id,action,entity_type,entity_id,detail) values (?,?,'REPLACE_FILE_COMPLETED','submission',?,?::jsonb)",
-            UUID.randomUUID(), auditActor, submissionId,
+        auditRepository.append(auditActor, "REPLACE_FILE_COMPLETED", submissionId,
             "{\"reason\":\"" + replacement.reason().replace("\"", "'")
                 + "\",\"version\":" + replacement.version() + "}");
 

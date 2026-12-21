@@ -28,7 +28,9 @@ const listAllSubmissions = async (examId, options = {}) => {
     items.push(...toItems(payload));
     cursor = Array.isArray(payload) ? null : payload?.nextCursor;
   } while (cursor);
-  return items;
+  // A submission may be refreshed while cursor pages are loading. Render one
+  // current row per aggregate, never duplicate a file replacement/version.
+  return [...new Map(items.map((item) => [item.submissionId, item])).values()];
 };
 
 // The grading endpoint returns only anonymized assignment data. Keep the shape used
@@ -213,11 +215,11 @@ export default function useExamWorkspace() {
     return () => aborter.abort();
   }, [selectedExamId, revision, role, user?.userId]);
 
-  // Keep office projections current while validation/anonymization run in workers.
+  // Keep office and council projections current while workers and grading workflows change a submission.
   // The REST reload is intentional: it prevents an old replayed SSE event from
   // overwriting the current submission projection in local state.
   useEffect(() => {
-    if (!authToken || role !== "office" || !selectedExamId) return undefined;
+    if (!authToken || !["office", "council"].includes(role) || !selectedExamId) return undefined;
     const aborter = new AbortController();
     let reconnectTimer;
     let refreshTimer;
@@ -246,6 +248,9 @@ export default function useExamWorkspace() {
         if (!aborter.signal.aborted) reconnectTimer = setTimeout(connect, 3000);
       }
     };
+    // SSE only carries changes made after the connection is established. Reload
+    // the REST projection once so statuses changed before subscribing are shown.
+    scheduleRefresh();
     connect();
     return () => {
       aborter.abort();
@@ -308,7 +313,14 @@ export default function useExamWorkspace() {
     submissions, reviews, results, templates, apiError, loading, revision, user,
     login, logout, createExam, exportResults, createTemplate, deleteTemplate,
     registerGrader: authApi.registerGrader,
-    openExam: (examId, destination = "exam") => { setSelectedExamId(examId); setPage(destination); },
+    openExam: (examId, destination = "exam") => {
+      // Do not render the previous exam's async projection under the newly
+      // selected exam header while its request is still in flight.
+      setSubmissions([]); setReviews([]); setResults([]);
+      // Opening the same exam again keeps selectedExamId unchanged. Advance
+      // the revision so the detail-loading effect refetches its API data.
+      setSelectedExamId(examId); setRevision((value) => value + 1); setPage(destination);
+    },
     setPage, setCreating, setConfiguring,
     refreshExam: () => setRevision((value) => value + 1),
   };

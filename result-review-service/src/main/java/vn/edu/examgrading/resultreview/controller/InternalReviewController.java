@@ -48,6 +48,21 @@ public class InternalReviewController {
     }
 
     /**
+     * Anonymous projection for the Council overview. Candidate fields are never
+     * selected or returned from this service-to-service endpoint.
+     */
+    @GetMapping("/exams/{examId}/final-scores")
+    public Map<String, Object> finalScores(@PathVariable UUID examId) {
+        List<Map<String, Object>> items = jdbc.queryForList("""
+            select submission_id as "submissionId", final_score as "finalScore"
+            from final_result
+            where exam_id=? and is_current=true
+            order by finalized_at
+            """, examId);
+        return Map.of("items", items);
+    }
+
+    /**
      * Create review for submission (called by Submission service worker).
      * Request: {submissionId, examId, technicalCode, detail, reason?, createdBy?, reasonType?}
      * technicalCode ∈ TEMPLATE_SIZE_MISMATCH, TEMPLATE_MASK_ERROR, MASK_INSUFFICIENT

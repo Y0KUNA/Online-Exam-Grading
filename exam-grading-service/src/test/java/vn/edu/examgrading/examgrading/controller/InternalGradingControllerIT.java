@@ -291,7 +291,7 @@ class InternalGradingControllerIT {
         UUID reviewId = UUID.randomUUID();
         UUID a1 = assignment(submissionId, grader1, null, "COMPLETED");
         assignment(submissionId, grader2, null, "COMPLETED");
-        UUID a3 = assignment(submissionId, UUID.randomUUID(), reviewId, "IN_PROGRESS");
+        UUID a3 = assignment(submissionId, UUID.randomUUID(), reviewId, "CANCELLED");
 
         UUID attempt1 = UUID.randomUUID();
         jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,total_score,confirmed_at,attempt_no,is_regrade) values(?,?,'CONFIRMED',8.5,now(),1,false)",
@@ -299,7 +299,7 @@ class InternalGradingControllerIT {
         UUID q1 = UUID.randomUUID();
         jdbc.update("insert into question_score(attempt_id,question_id,score,note) values(?,?,?,?)",
             attempt1, q1, 8.5, "ok");
-        jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,attempt_no,is_regrade) values(?,?,'DRAFT',1,true)",
+        jdbc.update("insert into grading_attempt(attempt_id,assignment_id,status,total_score,attempt_no,is_regrade) values(?,?,'DISCARDED',0,1,true)",
             UUID.randomUUID(), a3);
 
         Map<String, Object> res = snapshot(submissionId, REVIEW_CALLER);
@@ -309,7 +309,7 @@ class InternalGradingControllerIT {
 
         @SuppressWarnings("unchecked")
         java.util.List<Map<String, Object>> attempts = (java.util.List<Map<String, Object>>) res.get("attempts");
-        assertEquals(2, attempts.size());
+        assertEquals(1, attempts.size());
         Map<String, Object> confirmed = attempts.stream()
             .filter(a -> "CONFIRMED".equals(a.get("status"))).findFirst().orElseThrow();
         assertEquals(attempt1, confirmed.get("attemptId"));
@@ -321,9 +321,7 @@ class InternalGradingControllerIT {
         java.util.List<Map<String, Object>> qs = (java.util.List<Map<String, Object>>) confirmed.get("questionScores");
         assertEquals(1, qs.size());
         assertEquals(q1, qs.getFirst().get("questionId"));
-        Map<String, Object> regrade = attempts.stream()
-            .filter(a -> Boolean.TRUE.equals(a.get("isRegrade"))).findFirst().orElseThrow();
-        assertEquals("CL1", regrade.get("label"));
+        assertFalse(attempts.stream().anyMatch(a -> Boolean.TRUE.equals(a.get("isRegrade"))));
     }
 
     @Test
@@ -567,6 +565,47 @@ class InternalGradingControllerIT {
             new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(
                 java.util.List.of(submissionId), java.util.List.of(UUID.randomUUID())));
         assertEquals(1, ((java.util.List<?>) result.get("created")).size());
+    }
+
+    @Test
+    void bulkAssign_restoresCancelledCrossGradingAssignments() {
+        activateExam();
+        jdbc.update("update exam set cross_grading_enabled=true, grader_count=2 where exam_id=?", examId);
+        UUID submissionId = UUID.randomUUID();
+        UUID firstGrader = UUID.randomUUID();
+        UUID secondGrader = UUID.randomUUID();
+        UUID firstAssignment = UUID.randomUUID();
+        UUID secondAssignment = UUID.randomUUID();
+        jdbc.update("""
+            insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status)
+            values(?,?,?,?, 'CANCELLED'),(?,?,?,?, 'CANCELLED')
+            """, firstAssignment, examId, submissionId, firstGrader,
+            secondAssignment, examId, submissionId, secondGrader);
+
+        Map<String, Object> result = assignments.bulkAssign(examId,
+            new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(
+                java.util.List.of(submissionId), java.util.List.of(firstGrader, secondGrader)));
+
+        assertEquals(2, ((java.util.List<?>) result.get("created")).size());
+        assertEquals(2, jdbc.queryForObject("""
+            select count(*) from grading_assignment
+            where submission_id=? and status='ASSIGNED' and review_id is null
+            """, Integer.class, submissionId));
+        assertEquals(2, jdbc.queryForObject(
+            "select count(*) from grading_assignment where submission_id=?", Integer.class, submissionId));
+    }
+
+    @Test
+    void startAttempt_ignoresDiscardedAttemptAfterAssignmentIsRestored() {
+        UUID assignmentId = newAssignment(UUID.randomUUID(), "ASSIGNED");
+        newAttempt(assignmentId, "DISCARDED");
+
+        Map<String, Object> attempt = assignments.startAttempt(assignmentId);
+
+        assertEquals("DRAFT", attempt.get("status"));
+        assertEquals(2, ((Number) attempt.get("attemptNo")).intValue());
+        assertEquals("IN_PROGRESS", jdbc.queryForObject(
+            "select status from grading_assignment where assignment_id=?", String.class, assignmentId));
     }
 
     // ---------- G5: cancelAssignment (§3.2) ----------

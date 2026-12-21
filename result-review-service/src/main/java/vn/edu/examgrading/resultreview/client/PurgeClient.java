@@ -73,6 +73,18 @@ public class PurgeClient {
         changeStatus(submissionId, "READY_FOR_GRADING", "REVIEW_REQUIRED", 100, null);
     }
 
+    /** Reassert the hold of an open review; a no-op in the normal state. */
+    public void restoreReviewHold(UUID submissionId) {
+        String url = submissionBaseUrl + "/internal/v1/submissions/" + submissionId + "/restore-review-hold";
+        SignedServiceRequest signed = ServiceRequestSigner.sign(secret, CALLER, UUID.randomUUID(), Instant.now());
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Service-Caller", signed.caller());
+        headers.set("X-Service-Request-Id", signed.requestId().toString());
+        headers.set("X-Service-Timestamp", signed.timestamp().toString());
+        headers.set("X-Service-Signature", signed.signature());
+        restTemplate.postForEntity(URI.create(url), new HttpEntity<>(headers), String.class);
+    }
+
     /**
      * Signed {@code POST /internal/v1/submissions/{id}/status}. The endpoint is
      * idempotent (replay at destination → 200) and honors expectedStatus.

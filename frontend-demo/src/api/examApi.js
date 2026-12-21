@@ -81,6 +81,43 @@ export const examApi = {
     `/api/v1/submissions/${submissionId}/admin/retry-validation`,
     { ...options, method: "POST", body: { forceTemplateSize, recoverStalled } },
   ),
+  retryReviewProcessing: (submissionId, { step, reviewId, force = false, templateId, ...options }) => request(
+    `/api/v1/submissions/${submissionId}/retry`,
+    { ...options, method: "POST", body: { step, reviewId, force, ...(templateId ? { templateId } : {}) } },
+  ),
+  replaceSubmissionFile: async (submissionId, file, reason, { token, signal } = {}) => {
+    const started = await request(`/api/v1/submissions/${submissionId}/replace-file`, {
+      token,
+      signal,
+      method: "POST",
+      body: {
+        reason,
+        fileName: file.name,
+        fileSizeBytes: file.size,
+        contentType: file.type || "application/pdf",
+      },
+    });
+    const replacement = started.replacement ?? started;
+    const uploadConfig = replacement.upload ?? {};
+    if (!replacement.replacementId || !uploadConfig.url) {
+      throw new ApiError("Máy chủ không trả về thông tin tải bản scan thay thế.");
+    }
+    const form = new FormData();
+    for (const [name, value] of Object.entries(uploadConfig.fields ?? {})) form.append(name, String(value));
+    form.append("file", file, file.name);
+    const rawUpload = await fetch(uploadConfig.url, { method: "POST", signal, body: form });
+    if (!rawUpload.ok) {
+      const rawText = await rawUpload.text().catch(() => "");
+      throw new ApiError(`Không thể tải bản scan thay thế lên storage (${rawUpload.status})`, rawUpload.status,
+        rawText ? { message: rawText } : null);
+    }
+    return request(`/api/v1/submissions/${submissionId}/replace-file/${replacement.replacementId}/complete`, {
+      token,
+      signal,
+      method: "POST",
+      body: {},
+    });
+  },
   listCandidates: (examId, options) => request(`/api/v1/exams/${examId}/candidates`, options),
   listSubmissionBindings: (examId, options) => request(`/api/v1/exams/${examId}/submission-bindings`, options),
   listResults: (examId, options) => request(`/api/v1/exams/${examId}/results`, options),

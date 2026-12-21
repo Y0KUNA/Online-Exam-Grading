@@ -19,6 +19,8 @@ import org.springframework.http.ResponseEntity;
 import vn.edu.examgrading.common.outbox.JdbcOutboxPublisher;
 import vn.edu.examgrading.resultreview.client.ExamGradingClient;
 import vn.edu.examgrading.resultreview.client.PurgeClient;
+import vn.edu.examgrading.resultreview.repository.CouncilDecisionRepository;
+import vn.edu.examgrading.resultreview.repository.ReviewRepository;
 
 /** Council/office review projections. Candidate identity is never selected here. */
 @RestController
@@ -27,6 +29,8 @@ public class ReviewController {
     private static final String UNCLOSED_FIRST = "(case when status in ('OPEN','ACTION_AUTHORIZED') then 0 else 1 end)";
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final JdbcTemplate jdbc;
+    private final ReviewRepository reviewRepository;
+    private final CouncilDecisionRepository councilDecisionRepository;
     private final PurgeClient submissionClient;
     private final ExamGradingClient examGrading;
     private final JdbcOutboxPublisher outbox;
@@ -43,7 +47,9 @@ public class ReviewController {
             JdbcOutboxPublisher outbox,
             @Value("${app.remark.window-days:0}") int remarkWindowDays,
             @Value("${app.remark.allow-after-finalized:true}") boolean remarkAllowAfterFinalized) {
-        this.jdbc = jdbc; this.submissionClient = submissionClient; this.examGrading = examGrading;
+        this.jdbc = jdbc; this.reviewRepository = new ReviewRepository(jdbc);
+        this.councilDecisionRepository = new CouncilDecisionRepository(jdbc);
+        this.submissionClient = submissionClient; this.examGrading = examGrading;
         this.outbox = outbox;
         this.remarkWindowDays = remarkWindowDays;
         this.remarkAllowAfterFinalized = remarkAllowAfterFinalized;
@@ -94,6 +100,13 @@ public class ReviewController {
             nextCursor = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 (grp + "|" + ((java.sql.Timestamp) last.get("openedAt")).toInstant() + "|" + last.get("reviewId")).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
+        // A GRADER_FLAG that arrives after an open review is stored as a
+        // review_note, not as a second review. Include those notes in the list
+        // projection too: callers that render the work queue must not make the
+        // later grader reports disappear.
+        for (Map<String, Object> row : rows) {
+            row.put("notes", notesForReview((UUID) row.get("reviewId")));
+        }
         Map<String, Object> out = new java.util.HashMap<>();
         out.put("items", rows);
         out.put("nextCursor", nextCursor);
@@ -133,9 +146,7 @@ public class ReviewController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "REVIEW_NOT_FOUND");
         }
         review.put("detail", parseJson(review.get("detail")));
-        List<Map<String,Object>> notes = jdbc.queryForList(
-            "select author_id as \"authorId\",author_label as \"authorLabel\",text,created_at as \"createdAt\" from review_note where review_id=? order by created_at", reviewId);
-        review.put("notes", notes);
+        review.put("notes", notesForReview(reviewId));
         review.put("attempts", gradingAttempts((UUID) review.get("submissionId")));
         Map<String, Object> access = null;
         try {
@@ -145,6 +156,15 @@ public class ReviewController {
         review.put("anonymizedFileAccessExpiresAt", access == null ? null : access.get("expiresAt"));
         review.put("allowedDecisions", allowedFor(review));
         return review;
+    }
+
+    /** Notes are the merged reports from subsequent graders (D-21/E-16). */
+    private List<Map<String, Object>> notesForReview(UUID reviewId) {
+        return jdbc.queryForList("""
+            select author_id as "authorId", author_label as "authorLabel", text,
+                   created_at as "createdAt"
+            from review_note where review_id=? order by created_at
+            """, reviewId);
     }
 
     /** Attempts GK/CL from the grading snapshot; degrades to [] when unavailable. */
@@ -214,6 +234,14 @@ public class ReviewController {
         }
         BigDecimal score=body.get("finalScore")==null?null:new BigDecimal(body.get("finalScore").toString());
         if ("SET_FINAL_SCORE".equals(type) && (score==null || score.signum()<0)) throw new IllegalArgumentException("finalScore is required and must be non-negative");
+        UUID submissionId = (UUID) review.get("submission_id");
+        // Recover an old Office "restore job" click before the decision changes
+        // the review. In the usual REVIEW_REQUIRED state this is a no-op.
+        try {
+            submissionClient.restoreReviewHold(submissionId);
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_HOLD_RESTORE_FAILED");
+        }
         boolean dismiss = "DISMISS".equals(type);
         // T28 first: move the submission back to READY_FOR_GRADING (idempotent).
         // Only after that succeeds do we close the review — a failure here
@@ -221,7 +249,6 @@ public class ReviewController {
         if (dismiss && "ANONYMIZATION".equals(reasonType) && "MASK_INSUFFICIENT".equals(techCode)) {
             submissionClient.resumeGrading((UUID) review.get("submission_id"));
         }
-        UUID submissionId = (UUID) review.get("submission_id");
         // T23/§9.5.3: DISMISS trên review REMARK = bác phúc khảo — giống
         // withdraw: hủy regrade chưa CONFIRMED trước (idempotent, lỗi → review
         // vẫn OPEN để retry), submission về previous_status, gỡ retention_hold.
@@ -249,8 +276,8 @@ public class ReviewController {
         UUID decisionId=UUID.randomUUID();
         // V5: decided_by = JWT sub; decision_source REMARK khi review là phúc khảo.
         String decisionSource = "REMARK".equals(reasonType) ? "REMARK" : "COUNCIL";
-        jdbc.update("insert into council_decision(decision_id,review_id,decision_type,final_score,reason,decided_by,decision_source) values (?,?,?,?,?,?,?)",
-            decisionId,reviewId,type,score,reason,actorIdFromJwt(authorization),decisionSource);
+        councilDecisionRepository.insert(decisionId, reviewId, type, score, reason,
+            actorIdFromJwt(authorization), decisionSource);
         if (dismiss || "SET_FINAL_SCORE".equals(type)) {
             jdbc.update("update review set status='RESOLVED',resolution_type=?,resolved_at=?,authorized_action=null,version=version+1 where review_id=?",
                 type, OffsetDateTime.now(), reviewId);
@@ -278,6 +305,12 @@ public class ReviewController {
         if ("SET_FINAL_SCORE".equals(type)) {
             outcome = statusEvent(outcome, submissionId, "COMPLETED", "REVIEW_REQUIRED",
                 100, "REVIEW_RESOLVED", "review-resolved:" + reviewId);
+        }
+        // A dismissed grader report releases the original assignment so the
+        // interrupted grading work can continue.
+        if (dismiss && "GRADER_FLAG".equals(reasonType)) {
+            outcome = statusEvent(outcome, submissionId, "GRADING", "REVIEW_REQUIRED",
+                100, "REVIEW_DISMISSED", "grader-flag-dismissed:" + reviewId);
         }
         if ("PENDING".equals(outcome.get("statusSync"))) {
             return ResponseEntity.accepted().body(outcome);
@@ -728,16 +761,11 @@ public class ReviewController {
         }
 
         // D-21/E-16: một Review chưa đóng tối đa — gộp lý do vào như một note.
-        var unclosed = jdbc.queryForList("""
-            select review_id from review
-            where submission_id=? and status in ('OPEN','ACTION_AUTHORIZED') limit 1
-            """, submissionId);
+        var unclosed = reviewRepository.findUnclosedBySubmission(submissionId);
         if (!unclosed.isEmpty()) {
             UUID reviewId = (UUID) unclosed.get(0).get("review_id");
-            jdbc.update("""
-                insert into review_note(note_id,review_id,author_id,author_label,text,created_at)
-                values(?,?,?,?,?,now())
-                """, UUID.randomUUID(), reviewId, graderId, graderLabel(submissionId, graderId), reason);
+            reviewRepository.addNote(UUID.randomUUID(), reviewId, graderId,
+                graderLabel(submissionId, graderId), reason);
             return ResponseEntity.ok(Map.of(
                 "reviewId", reviewId, "submissionId", submissionId, "merged", true));
         }
@@ -749,22 +777,14 @@ public class ReviewController {
         UUID examId = asUuid(submission.get("examId"));
         UUID reviewId = UUID.randomUUID();
         try {
-            jdbc.update("""
-                insert into review(review_id,submission_id,exam_id,reason_type,reason,status,created_by,opened_at)
-                values(?,?,?,'GRADER_FLAG',?,'OPEN',?,now())
-                """, reviewId, submissionId, examId, reason, graderId);
+            reviewRepository.insertGraderFlag(reviewId, submissionId, examId, reason, graderId);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
             // Race: một request khác vừa mở review — gộp note thay vì lỗi.
-            var raced = jdbc.queryForList("""
-                select review_id from review
-                where submission_id=? and status in ('OPEN','ACTION_AUTHORIZED') limit 1
-                """, submissionId);
+            var raced = reviewRepository.findUnclosedBySubmission(submissionId);
             if (raced.isEmpty()) throw e;
             UUID rid = (UUID) raced.get(0).get("review_id");
-            jdbc.update("""
-                insert into review_note(note_id,review_id,author_id,author_label,text,created_at)
-                values(?,?,?,?,?,now())
-                """, UUID.randomUUID(), rid, graderId, graderLabel(submissionId, graderId), reason);
+            reviewRepository.addNote(UUID.randomUUID(), rid, graderId,
+                graderLabel(submissionId, graderId), reason);
             return ResponseEntity.ok(Map.of(
                 "reviewId", rid, "submissionId", submissionId, "merged", true));
         }

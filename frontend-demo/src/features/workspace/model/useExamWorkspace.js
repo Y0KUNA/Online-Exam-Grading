@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { authApi, examApi, gradingApi, paperTemplateApi, reviewApi } from "../api/index.js";
-import { readEventStream } from "../api/client.js";
-import { mapExams } from "../utils/examFormat";
+import { authApi, examApi, gradingApi, paperTemplateApi, reviewApi } from "../../../api/index.js";
+import { readEventStream } from "../../../api/client.js";
+import { mapExams } from "../../../utils/examFormat";
 
 const TOKEN_KEY = "exam-grading.access-token";
 

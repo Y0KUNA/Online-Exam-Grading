@@ -44,11 +44,14 @@ function CouncilExamConfigModal({ exam, close }) {
 
   useEffect(() => {
     const aborter = new AbortController();
-    Promise.all([
-      examApi.listQuestions(examId, { signal: aborter.signal }),
-      examApi.listRubrics(examId, { signal: aborter.signal }),
-    ])
-      .then(async ([questionItems, rubricItems]) => {
+    async function loadExamConfig() {
+      try {
+        const questionItems = await examApi.listQuestions(examId, {
+          signal: aborter.signal,
+        });
+        const rubricItems = await examApi.listRubrics(examId, {
+          signal: aborter.signal,
+        });
         if (aborter.signal.aborted) return;
         const items = Array.isArray(rubricItems)
           ? rubricItems
@@ -66,11 +69,12 @@ function CouncilExamConfigModal({ exam, close }) {
           signal: aborter.signal,
         });
         if (!aborter.signal.aborted) setRubricUrl(source.url ?? "");
-      })
-      .catch((cause) => {
+      } catch (cause) {
         if (cause.name !== "AbortError" && !aborter.signal.aborted)
           setError(cause.message || "Không thể tải thông tin kỳ thi.");
-      });
+      }
+    }
+    loadExamConfig();
     return () => aborter.abort();
   }, [examId]);
 
@@ -395,15 +399,17 @@ function CouncilDecision({
     setFinalScores({});
     if (!review?.reviewId) return undefined;
     const aborter = new AbortController();
-    reviewApi
-      .detail(review.reviewId, { signal: aborter.signal })
-      .then(async (reviewDetail) => {
-        const [questionPayload, rubricPayload] = await Promise.all([
-          examApi.listQuestions(reviewDetail.examId, {
-            signal: aborter.signal,
-          }),
-          examApi.listRubrics(reviewDetail.examId, { signal: aborter.signal }),
-        ]);
+    async function loadReviewDetail() {
+      try {
+        const reviewDetail = await reviewApi.detail(review.reviewId, {
+          signal: aborter.signal,
+        });
+        const questionPayload = await examApi.listQuestions(reviewDetail.examId, {
+          signal: aborter.signal,
+        });
+        const rubricPayload = await examApi.listRubrics(reviewDetail.examId, {
+          signal: aborter.signal,
+        });
         const rubrics = Array.isArray(rubricPayload)
           ? rubricPayload
           : (rubricPayload?.items ?? []);
@@ -425,11 +431,12 @@ function CouncilDecision({
             rubricPdfAccessUrl: rubricFile?.url ?? "",
           });
         }
-      })
-      .catch((cause) => {
+      } catch (cause) {
         if (cause.name !== "AbortError" && !aborter.signal.aborted)
           setError(cause.message || "Không thể tải hồ sơ chấm.");
-      });
+      }
+    }
+    loadReviewDetail();
     return () => aborter.abort();
   }, [review?.reviewId]);
   // The API supplies confirmed, live grader attempts. Keep this client-side

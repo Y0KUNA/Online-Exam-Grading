@@ -178,15 +178,20 @@ function Grading({
     const aborter = new AbortController();
     setStatus("loading");
     setError("");
-    gradingApi
-      .startAttempt(assignment.assignmentId, { signal: aborter.signal })
-      .then(async (attempt) => {
-        const [detail, context] = await Promise.all([
-          gradingApi.getAttempt(attempt.attemptId, { signal: aborter.signal }),
-          gradingApi.getAttemptContext(attempt.attemptId, {
-            signal: aborter.signal,
-          }),
-        ]);
+    async function loadAttempt() {
+      try {
+        const attempt = await gradingApi.startAttempt(
+          assignment.assignmentId,
+          { signal: aborter.signal },
+        );
+        const detail = await gradingApi.getAttempt(
+          attempt.attemptId,
+          { signal: aborter.signal },
+        );
+        const context = await gradingApi.getAttemptContext(
+          attempt.attemptId,
+          { signal: aborter.signal },
+        );
         if (aborter.signal.aborted) return;
         setAttemptId(attempt.attemptId);
         setQuestions(context.questions ?? []);
@@ -203,11 +208,12 @@ function Grading({
           disabled: nextStatus === "CONFIRMED",
           completed: nextStatus === "CONFIRMED",
         });
-      })
-      .catch((cause) => {
+      } catch (cause) {
         if (cause.name !== "AbortError")
           setError(cause.message || "Không thể tải lượt chấm.");
-      });
+      }
+    }
+    loadAttempt();
     return () => aborter.abort();
   }, [assignment?.assignmentId, assignment?.examId, onToolbarChange]);
   const total = leafQuestions.reduce(

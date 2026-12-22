@@ -371,7 +371,8 @@ class InternalGradingControllerIT {
             @Override public void graderFlag(UUID sid, UUID gid, UUID aid, UUID qid, String reason) { }
             @Override public void attemptConfirmed(UUID sid, UUID aid) { }
             @Override public Map<String, Object> reviewState(UUID rid) {
-                return Map.of("reviewId", rid, "submissionId", submissionId,
+                // Matches JSON deserialization in HttpResultClient: UUIDs are Strings.
+                return Map.of("reviewId", rid.toString(), "submissionId", submissionId.toString(),
                     "status", "ACTION_AUTHORIZED", "authorizedAction", "REGRADE");
             }
         };

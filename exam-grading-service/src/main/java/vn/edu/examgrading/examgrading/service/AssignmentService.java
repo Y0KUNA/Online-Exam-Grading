@@ -203,7 +203,18 @@ public class AssignmentService {
                 || !"REGRADE".equals(state.get("authorizedAction"))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "REVIEW_NOT_AUTHORIZED");
         }
-        if (!submissionId.equals(state.get("submissionId"))) {
+        // ResultClient's HTTP implementation deserializes JSON into a raw Map,
+        // so submissionId arrives as a String. Compare UUID values rather than
+        // UUID.equals(String), which would reject every valid remote review.
+        UUID reviewSubmissionId;
+        try {
+            Object reviewSubmission = state.get("submissionId");
+            reviewSubmissionId = reviewSubmission instanceof UUID id
+                ? id : UUID.fromString(String.valueOf(reviewSubmission));
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_SUBMISSION_MISMATCH");
+        }
+        if (!submissionId.equals(reviewSubmissionId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_SUBMISSION_MISMATCH");
         }
 

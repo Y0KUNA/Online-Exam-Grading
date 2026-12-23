@@ -276,7 +276,7 @@ export default function WorkspaceApp() {
             <button
               className="report"
               onClick={() => gradingActionRef.current.report?.()}
-              disabled={gradingSubmissionBlocked}
+              disabled={gradingToolbar.completed || gradingSubmissionBlocked}
             >
               ⚑ Báo cáo vấn đề
             </button>

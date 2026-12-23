@@ -138,7 +138,9 @@ export default function Grading({
       disabled: saving || status === "CONFIRMED" || isBlocked,
       completed: status === "CONFIRMED",
       report: async () => {
-        if (isBlocked) return;
+        // A confirmed attempt is read-only: its scores remain available for
+        // review, but the grader cannot open a new issue from that view.
+        if (isBlocked || status === "CONFIRMED") return;
         const reason = window.prompt("Mô tả vấn đề cần Hội đồng xử lý:");
         if (!reason?.trim() || !assignment?.submissionId) return;
         try {
@@ -165,7 +167,7 @@ export default function Grading({
         {error && <div className="form-error">{error}</div>}
         <section className="score-entry-panel">
           <div>
-            <h3>Nhập điểm</h3>
+            <h3>{status === "CONFIRMED" ? "Kết quả lượt chấm" : "Nhập điểm"}</h3>
           </div>
           <strong className="total">
             {total.toFixed(2)}

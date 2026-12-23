@@ -326,6 +326,39 @@ class InternalGradingControllerIT {
     }
 
     @Test
+    void attemptDetail_returnsScoresForVariantQuestions() {
+        UUID submissionId = UUID.randomUUID();
+        UUID variantId = UUID.randomUUID();
+        UUID questionId = UUID.randomUUID();
+        UUID assignmentId = assignment(submissionId, UUID.randomUUID(), null, "COMPLETED");
+        UUID attemptId = UUID.randomUUID();
+        jdbc.update("""
+            insert into exam_variant(variant_id,exam_id,variant_code,version,total_score,rubric_file_name,rubric_object_key)
+            values(?,?,?,1,10,'rubric.pdf','rubrics/test.pdf')
+            """, variantId, examId, "V-" + variantId);
+        jdbc.update("""
+            insert into exam_variant_question(variant_question_id,variant_id,question_no,item_code,max_score,order_no)
+            values(?,?,1,'C1',10,1)
+            """, questionId, variantId);
+        jdbc.update("update grading_assignment set variant_id=? where assignment_id=?", variantId, assignmentId);
+        jdbc.update("""
+            insert into grading_attempt(attempt_id,assignment_id,status,total_score,attempt_no,is_regrade)
+            values(?,?,'CONFIRMED',8.5,1,false)
+            """, attemptId, assignmentId);
+        jdbc.update("insert into question_score(attempt_id,question_id,score) values(?,?,8.5)",
+            attemptId, questionId);
+
+        Map<String, Object> detail = assignments.attemptDetail(attemptId);
+
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> scores = (java.util.List<Map<String, Object>>) detail.get("scores");
+        assertEquals(1, scores.size());
+        assertEquals(questionId, scores.getFirst().get("questionId"));
+        assertEquals(1, ((Number) scores.getFirst().get("orderNo")).intValue());
+        assertEquals(8.5, ((Number) scores.getFirst().get("score")).doubleValue());
+    }
+
+    @Test
     void gradingSnapshot_rejectsNonReviewCaller() {
         UUID submissionId = UUID.randomUUID();
         UUID requestId = rid(); Instant timestamp = ts();

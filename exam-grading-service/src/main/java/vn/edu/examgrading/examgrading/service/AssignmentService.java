@@ -502,10 +502,16 @@ public class AssignmentService {
             where ga.attempt_id=?
             """, attemptId);
         List<Map<String, Object>> scores = jdbc.queryForList("""
-            select qs.question_id as \"questionId\", eq.order_no as \"orderNo\", eq.max_score as \"maxScore\",
+            select qs.question_id as \"questionId\",
+                   coalesce(eq.order_no, vq.order_no) as \"orderNo\",
+                   coalesce(eq.max_score, vq.max_score) as \"maxScore\",
                    qs.score, qs.note, qs.needs_review as \"needsReview\"
-            from question_score qs join exam_question eq on eq.question_id=qs.question_id
-            where qs.attempt_id=? order by eq.order_no
+            from question_score qs
+            join grading_attempt ga on ga.attempt_id=qs.attempt_id
+            join grading_assignment a on a.assignment_id=ga.assignment_id
+            left join exam_question eq on a.variant_id is null and eq.question_id=qs.question_id
+            left join exam_variant_question vq on a.variant_id is not null and vq.variant_question_id=qs.question_id
+            where qs.attempt_id=? order by coalesce(eq.order_no, vq.order_no)
             """, attemptId);
         return Map.of("attempt", attempt, "scores", scores);
     }

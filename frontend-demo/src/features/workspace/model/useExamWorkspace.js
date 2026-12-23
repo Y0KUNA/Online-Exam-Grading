@@ -34,6 +34,11 @@ const getTokenRole = (token) => JSON.parse(
 
 const toItems = (payload) => Array.isArray(payload) ? payload : payload?.items ?? payload?.content ?? [];
 
+// FINALIZED is the terminal state after a completed paper is locked. It must
+// remain part of the "đã chấm" total shown on exam cards.
+const hasCompletedGrading = (submission) =>
+  ["COMPLETED", "FINALIZED"].includes(submission.status);
+
 const listAllSubmissions = async (examId, options = {}) => {
   const items = [];
   let cursor;
@@ -140,7 +145,7 @@ export default function useExamWorkspace() {
           return {
             ...exam,
             submittedCount: submissionItems.length,
-            gradedCount: submissionItems.filter((item) => item.status === "COMPLETED").length,
+            gradedCount: submissionItems.filter(hasCompletedGrading).length,
             reviewCount: reviewItems.filter((item) => item.status !== "RESOLVED").length,
           };
         }));
@@ -160,7 +165,7 @@ export default function useExamWorkspace() {
           ...exam,
           candidateCount: candidates?.length ?? exam.candidateCount ?? 0,
           submittedCount: submissionItems.length,
-          gradedCount: submissionItems.filter((item) => item.status === "COMPLETED").length,
+          gradedCount: submissionItems.filter(hasCompletedGrading).length,
           reviewCount: reviewItems.filter((item) => item.status !== "RESOLVED").length,
         };
       }));

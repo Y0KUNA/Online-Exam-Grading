@@ -7,11 +7,20 @@ import "../../sidebar-bottom.css";
 import Header from "../../components/workspace/Header";
 import Login from "../auth/Login";
 import OfficePage from "../office/OfficePage";
-import { CreateModal, Finalize, OfficeExam, OfficeHome, SetupExam, TemplateEditor, TemplateList } from "../office/OfficeScreens";
+import { CreateModal, SetupExam } from "../office/OfficeDialogs";
+import Finalize from "../office/FinalizePage";
+import OfficeExam from "../office/OfficeExamPage";
+import OfficeHome from "../office/OfficeHomePage";
+import TemplateEditor from "../office/TemplateEditorModal";
+import TemplateList from "../office/TemplateListPage";
 import GraderPage from "../grader/GraderPage";
-import { GraderHome, Grading, PaperList } from "../grader/GradingScreens";
+import GraderHome from "../grader/GraderHomePage";
+import Grading from "../grader/GradingPage";
+import PaperList from "../grader/PaperListPage";
 import CouncilPage from "../council/CouncilPage";
-import { CouncilDecision, CouncilExam, CouncilHome } from "../council/CouncilScreens";
+import CouncilDecision from "../council/CouncilDecisionPage";
+import CouncilExam from "../council/CouncilExamPage";
+import CouncilHome from "../council/CouncilHomePage";
 import useExamWorkspace from "./model/useExamWorkspace";
 const accessTypes = {
   office: { apiRole: "EXAM_OFFICE", title: "Phòng khảo thí" },

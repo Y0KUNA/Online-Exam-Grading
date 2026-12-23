@@ -265,12 +265,14 @@ export default function WorkspaceApp() {
                 ? "✓ Đã hoàn thành"
                 : "✓ Hoàn thành lượt chấm"}
             </button>
-            <button
-              className="report"
-              onClick={() => gradingActionRef.current.report?.()}
-            >
-              ⚑ Báo cáo vấn đề
-            </button>
+            {gradingActionRef.current.canReport && (
+              <button
+                className="report"
+                onClick={() => gradingActionRef.current.report?.()}
+              >
+                ⚑ Báo cáo vấn đề
+              </button>
+            )}
           </div>
         )}
         {role === "council" && page === "decision" && (

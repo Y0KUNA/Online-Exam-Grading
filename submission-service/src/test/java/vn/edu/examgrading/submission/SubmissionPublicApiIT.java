@@ -34,6 +34,7 @@ import vn.edu.examgrading.submission.repository.JdbcPaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.JdbcProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.JdbcSubmissionEventRepository;
 import vn.edu.examgrading.submission.repository.JdbcSubmissionRepository;
+import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
 import vn.edu.examgrading.submission.service.SubmissionUploadServiceImpl;
 import vn.edu.examgrading.submission.storage.InMemoryObjectStorage;
@@ -136,7 +137,7 @@ class SubmissionPublicApiIT {
             new vn.edu.examgrading.submission.repository.JdbcFileReplacementRepository(jdbc),
             storage, props, Clock.systemUTC(),
             identityClient, resultClient, gradingClient, rabbitTemplate,
-            new SubmissionOutbox(jdbc), jdbc, 10);
+            new SubmissionOutbox(jdbc), new SubmissionAuditRepository(jdbc), 10);
         controller = new SubmissionController(service);
     }
 

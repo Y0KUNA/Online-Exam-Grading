@@ -10,7 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import vn.edu.examgrading.submission.repository.ExamFileRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway.ObjectInfo;
 import vn.edu.examgrading.submission.storage.StorageUnavailableException;
@@ -25,7 +25,7 @@ public class OrphanObjectCleanupJob {
     private final ObjectStorageGateway gateway;
     private final StorageProperties props;
     private final ExamFileRepository examFileRepo;
-    private final SubmissionRepositoryMarker submissionRepo;
+    private final SubmissionRepository submissionRepo;
     private final Clock clock;
     private final Duration grace;
 
@@ -33,7 +33,7 @@ public class OrphanObjectCleanupJob {
             ObjectStorageGateway gateway,
             StorageProperties props,
             ExamFileRepository examFileRepo,
-            SubmissionRepositoryMarker submissionRepo,
+            SubmissionRepository submissionRepo,
             Clock clock,
             @Value("${app.jobs.orphan-grace-minutes:60}") long graceMinutes) {
         this.gateway = gateway;

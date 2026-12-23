@@ -8,11 +8,10 @@ import vn.edu.examgrading.submission.domain.Submission;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
 
 /**
- * Contract for the {@code submission} aggregate (repository layer, TICKET 00).
- * Kept under its original marker name; JDBC-backed impl arrives in TICKET 03.
+ * Contract for the {@code submission} aggregate (repository layer).
  * Signatures use plain domain types only — no SQL/HTTP leakage.
  */
-public interface SubmissionRepositoryMarker {
+public interface SubmissionRepository {
 
     /**
      * Inserts a row in UPLOADING. {@code uploadExpiresAt} is bound as UTC by the impl.
@@ -20,7 +19,7 @@ public interface SubmissionRepositoryMarker {
      * Candidate-submission mapping is handled by Identity Service via pseudonym.
      */
     void insertUploading(UUID submissionId, UUID examId, UUID templateId,
-            Instant uploadExpiresAt, long declaredFileSizeBytes, String objectKey);
+            Instant uploadExpiresAt, long declaredFileSizeBytes, String objectKey, String examVariant);
 
     Optional<Submission> findById(UUID submissionId);
 

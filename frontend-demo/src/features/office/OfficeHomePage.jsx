@@ -1,3 +1,4 @@
+import Button from "../../components/Button";
 import Header from "../../components/workspace/Header";
 import { ExamCard } from "./OfficeDialogs";
 

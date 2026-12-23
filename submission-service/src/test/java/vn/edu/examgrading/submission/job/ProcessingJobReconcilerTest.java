@@ -24,7 +24,7 @@ import vn.edu.examgrading.submission.messaging.AnonymizeJobMessage;
 import vn.edu.examgrading.submission.messaging.ValidationWorker.ValidateJobMessage;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository.StaleJob;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 
 /**
  * Unit tests for {@link ProcessingJobReconciler} (Ticket 07 task 3): stale
@@ -35,7 +35,7 @@ import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
 class ProcessingJobReconcilerTest {
 
     @Mock private ProcessingJobRepository processingJobRepo;
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
     @Mock private IdentityClient identityClient;
     @Mock private RabbitTemplate rabbitTemplate;
 

@@ -18,20 +18,17 @@ import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.ObjectKeyFactory;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.storage.config.StorageProperties;
 import vn.edu.examgrading.submission.client.ResultClient;
 
 /**
- * Worker consumer cho các job ANONYMIZE (TICKET 03, spec §7/§8).
+ * Worker consumer cho các job ANONYMIZE .
  * Khi nhận job thực hiện T06 (VALIDATING → ANONYMIZING), tải ORIGINAL,
  * cắt các dải biên đã cấu hình qua {@link PageMasker}, ghi object ANONYMIZED
- * vào bucket anonymized và chuyển submission sang READY_FOR_GRADING (T09).
- * Lỗi kỹ thuật retry qua {@code submission.anonymize.retry.30s|2m|10m}
- * (tối đa 3 lần), sau đó FAILED với {@code ANONYMIZE_RETRY_EXHAUSTED};
- * lỗi template đi thẳng REVIEW_REQUIRED không retry (T11).
+ * vào bucket anonymized và chuyển submission sang READY_FOR_GRADING.
  */
 @Component
 public class AnonymizationWorker {
@@ -49,7 +46,7 @@ public class AnonymizationWorker {
 
     private final RabbitTemplate rabbitTemplate;
     private final ObjectStorageGateway storageGateway;
-    private final SubmissionRepositoryMarker submissionRepo;
+    private final SubmissionRepository submissionRepo;
     private final ProcessingJobRepository processingJobRepo;
     private final PaperTemplateRepository templateRepo;
     private final ExamFileRepository examFileRepo;
@@ -63,7 +60,7 @@ public class AnonymizationWorker {
     public AnonymizationWorker(
             RabbitTemplate rabbitTemplate,
             ObjectStorageGateway storageGateway,
-            SubmissionRepositoryMarker submissionRepo,
+            SubmissionRepository submissionRepo,
             ProcessingJobRepository processingJobRepo,
             PaperTemplateRepository templateRepo,
             ExamFileRepository examFileRepo,

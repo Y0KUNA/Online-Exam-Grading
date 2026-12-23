@@ -457,9 +457,15 @@ public class AssignmentService {
         QuestionTree.attachCriteria(questions, criteriaByQuestion);
         List<Map<String, Object>> rubrics = jdbc.queryForList("select rubric_id as \"rubricId\",version,content::text as content,file_name as \"fileName\",object_key as \"objectKey\" from rubric where exam_id=? and status='ACTIVE' order by version desc limit 1", examId);
         Map<String, Object> file = submissions.anonymizedAccess((UUID) attempt.get("submissionId"));
+        // Mã đề thi (exam_variant) đi kèm submission từ lúc upload; context trả ra
+        // để grader/UI chọn cấu trúc (câu hỏi/rubric) tương ứng với mã đề.
+        Map<String, Object> submissionInfo = submissions.submission((UUID) attempt.get("submissionId"));
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("attemptId", attemptId); result.put("submissionId", attempt.get("submissionId"));
         result.put("examId", attempt.get("examId")); result.put("status", attempt.get("status"));
+        if (submissionInfo != null && submissionInfo.get("examVariant") != null) {
+            result.put("examVariant", submissionInfo.get("examVariant"));
+        }
         result.put("anonymizedFileAccessUrl", file.get("url")); result.put("fileAccessExpiresAt", file.get("expiresAt")); result.put("questions", questions);
         result.put("label", labelsFor(java.util.List.of((UUID) attempt.get("submissionId")))
             .get(attempt.get("assignmentId")));

@@ -20,7 +20,7 @@ import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.storage.config.StorageProperties;
 
@@ -42,7 +42,7 @@ class AnonymizationWorkerTest {
 
     @Mock private RabbitTemplate rabbitTemplate;
     @Mock private ObjectStorageGateway storageGateway;
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
     @Mock private ProcessingJobRepository processingJobRepo;
     @Mock private PaperTemplateRepository templateRepo;
     @Mock private ExamFileRepository examFileRepo;

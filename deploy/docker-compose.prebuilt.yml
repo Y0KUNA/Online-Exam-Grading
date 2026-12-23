@@ -1,0 +1,18 @@
+# Local override: package prebuilt bootJars (built on host via gradlew) instead
+# of rebuilding Gradle inside Docker, which times out downloading dependencies.
+services:
+  api-gateway:
+    build:
+      dockerfile: Dockerfile.prebuilt
+  identity-service:
+    build:
+      dockerfile: Dockerfile.prebuilt
+  submission-service:
+    build:
+      dockerfile: Dockerfile.prebuilt
+  exam-grading-service:
+    build:
+      dockerfile: Dockerfile.prebuilt
+  result-review-service:
+    build:
+      dockerfile: Dockerfile.prebuilt

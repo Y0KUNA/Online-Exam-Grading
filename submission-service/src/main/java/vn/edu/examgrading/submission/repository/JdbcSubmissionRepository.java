@@ -13,12 +13,12 @@ import vn.edu.examgrading.submission.domain.Submission;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
 
 /**
- * JDBC-backed implementation of {@link SubmissionRepositoryMarker} (TICKET 03).
+ * JDBC-backed implementation of {@link SubmissionRepository} (TICKET 03).
  * Binds {@code Instant} as UTC {@code OffsetDateTime} for {@code timestamptz} columns.
  * Surfaces unique-index clashes as {@code DuplicateKeyException} for the service layer.
  */
 @Repository
-public class JdbcSubmissionRepository implements SubmissionRepositoryMarker {
+public class JdbcSubmissionRepository implements SubmissionRepository {
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -26,20 +26,26 @@ public class JdbcSubmissionRepository implements SubmissionRepositoryMarker {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    @Override
+    /** Pre-variant overload kept for existing callers/tests. */
     public void insertUploading(UUID submissionId, UUID examId, UUID templateId,
             Instant uploadExpiresAt, long declaredFileSizeBytes, String objectKey) {
+        insertUploading(submissionId, examId, templateId, uploadExpiresAt, declaredFileSizeBytes, objectKey, null);
+    }
+
+    @Override
+    public void insertUploading(UUID submissionId, UUID examId, UUID templateId,
+            Instant uploadExpiresAt, long declaredFileSizeBytes, String objectKey, String examVariant) {
         String sql = """
             INSERT INTO submission (
                 submission_id, exam_id, template_id, status,
                 current_file_version, progress, upload_expires_at,
-                declared_file_size_bytes, object_key
-            ) VALUES (?, ?, ?, 'UPLOADING', 1, 0, ?, ?, ?)
+                declared_file_size_bytes, object_key, exam_variant
+            ) VALUES (?, ?, ?, 'UPLOADING', 1, 0, ?, ?, ?, ?)
             """;
         jdbcTemplate.update(sql,
             submissionId, examId, templateId,
             toOffsetDateTimeUtc(uploadExpiresAt),
-            declaredFileSizeBytes, objectKey
+            declaredFileSizeBytes, objectKey, examVariant
         );
     }
 
@@ -78,7 +84,7 @@ public class JdbcSubmissionRepository implements SubmissionRepositoryMarker {
             SELECT submission_id, exam_id, template_id, status,
                    current_file_version, progress, upload_expires_at,
                    declared_file_size_bytes, file_size_bytes, page_count, object_key, failure_code,
-                   version, updated_at
+                   version, updated_at, exam_variant
             FROM submission
             WHERE submission_id = ?
             """;
@@ -92,7 +98,7 @@ public class JdbcSubmissionRepository implements SubmissionRepositoryMarker {
             SELECT submission_id, exam_id, template_id, status,
                    current_file_version, progress, upload_expires_at,
                    declared_file_size_bytes, file_size_bytes, page_count, object_key, failure_code,
-                   version, updated_at
+                   version, updated_at, exam_variant
             FROM submission
             WHERE exam_id = ?
             ORDER BY upload_expires_at DESC
@@ -107,7 +113,7 @@ public class JdbcSubmissionRepository implements SubmissionRepositoryMarker {
             SELECT submission_id, exam_id, template_id, status,
                    current_file_version, progress, upload_expires_at,
                    declared_file_size_bytes, file_size_bytes, page_count, object_key, failure_code,
-                   version, updated_at
+                   version, updated_at, exam_variant
             FROM submission
             WHERE exam_id = ?
             """);
@@ -143,7 +149,7 @@ public class JdbcSubmissionRepository implements SubmissionRepositoryMarker {
             SELECT submission_id, exam_id, template_id, status,
                    current_file_version, progress, upload_expires_at,
                    declared_file_size_bytes, file_size_bytes, page_count, object_key, failure_code,
-                   version, updated_at
+                   version, updated_at, exam_variant
             FROM submission
             WHERE status = 'UPLOADING' AND upload_expires_at < ?
             """;
@@ -194,7 +200,8 @@ public class JdbcSubmissionRepository implements SubmissionRepositoryMarker {
             rs.getString("object_key"),
             rs.getString("failure_code"),
             rs.getInt("version"),
-            toInstant(rs.getObject("updated_at", OffsetDateTime.class))
+            toInstant(rs.getObject("updated_at", OffsetDateTime.class)),
+            rs.getString("exam_variant")
         );
     }
 

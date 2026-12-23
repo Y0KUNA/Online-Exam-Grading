@@ -218,6 +218,7 @@ public class PseudonymController {
         return Map.of("items", jdbcTemplate.queryForList("""
             select c.candidate_id as "candidateId", c.candidate_number as "candidateNumber",
                    c.full_name as "fullName", c.class_name as "className",
+                   c.exam_variant as "examVariant",
                    b.submission_id as "submissionId"
             from candidate c
             left join submission_binding b on b.candidate_id=c.candidate_id

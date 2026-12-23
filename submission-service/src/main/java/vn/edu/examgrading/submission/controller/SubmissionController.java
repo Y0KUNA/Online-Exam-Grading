@@ -21,15 +21,15 @@ import vn.edu.examgrading.submission.dto.InitSubmissionResponse;
 import vn.edu.examgrading.submission.dto.ReplaceFileRequest;
 import vn.edu.examgrading.submission.dto.SubmissionPageResponse;
 import vn.edu.examgrading.submission.dto.UpdatePseudonymRequest;
-import vn.edu.examgrading.submission.service.SubmissionServiceMarker;
+import vn.edu.examgrading.submission.service.SubmissionService;
 
 /** Ranh giới HTTP cho upload bài thi và các projection đọc phục vụ văn phòng. */
 @RestController
 @RequestMapping("/api/v1")
 public class SubmissionController {
-    private final SubmissionServiceMarker service;
+    private final SubmissionService service;
 
-    public SubmissionController(SubmissionServiceMarker service) { this.service = service; }
+    public SubmissionController(SubmissionService service) { this.service = service; }
 
     @PostMapping("/exams/{examId}/submissions")
     public ResponseEntity<InitSubmissionResponse> init(@PathVariable UUID examId,

@@ -51,7 +51,7 @@ public class InternalSubmissionController {
         @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
         verify(caller, requestId, timestamp, signature, READ_CALLERS);
         try {
-            return jdbc.queryForMap("select submission_id as \"submissionId\",exam_id as \"examId\",status,version from submission where submission_id=?",submissionId);
+            return jdbc.queryForMap("select submission_id as \"submissionId\",exam_id as \"examId\",status,version,exam_variant as \"examVariant\" from submission where submission_id=?",submissionId);
         } catch (EmptyResultDataAccessException e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,"NOT_FOUND");
         }
@@ -75,7 +75,7 @@ public class InternalSubmissionController {
         int lim = Math.min(Math.max(limit, 1), 500);
         StringBuilder sql = new StringBuilder("""
             select submission_id as "submissionId", exam_id as "examId", status, version,
-                   updated_at as "updatedAt"
+                   exam_variant as "examVariant", updated_at as "updatedAt"
             from submission where 1=1""");
         List<Object> params = new ArrayList<>();
         if (status != null && !status.isBlank()) {

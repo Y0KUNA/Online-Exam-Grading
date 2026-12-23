@@ -24,7 +24,7 @@ import vn.edu.examgrading.submission.domain.Submission;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
 import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.service.AnonymizationPreviewService.Override;
 import vn.edu.examgrading.submission.service.AnonymizationPreviewService.PreviewRequest;
 import vn.edu.examgrading.submission.service.AnonymizationPreviewService.PreviewResult;
@@ -34,7 +34,7 @@ import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 @ExtendWith(MockitoExtension.class)
 class AnonymizationPreviewServiceTest {
 
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
     @Mock private ExamFileRepository examFileRepo;
     @Mock private PaperTemplateRepository templateRepo;
     @Mock private ObjectStorageGateway storage;

@@ -7,14 +7,13 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import vn.edu.examgrading.submission.client.IdentityClient;
 import vn.edu.examgrading.submission.domain.Submission;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 
 
@@ -24,7 +23,7 @@ public class UploadCleanupJob {
     private static final Logger log = LoggerFactory.getLogger(UploadCleanupJob.class);
     private static final String FAILURE_CODE = "UPLOAD_ABANDONED";
 
-    private final SubmissionRepositoryMarker submissionRepo;
+    private final SubmissionRepository submissionRepo;
     private final SubmissionEventRepository eventRepo;
     private final IdentityClient identityClient;
     private final SubmissionAuditRepository auditRepository;
@@ -32,7 +31,7 @@ public class UploadCleanupJob {
 
     @Autowired
     public UploadCleanupJob(
-            SubmissionRepositoryMarker submissionRepo,
+            SubmissionRepository submissionRepo,
             SubmissionEventRepository eventRepo,
             IdentityClient identityClient,
             SubmissionAuditRepository auditRepository,
@@ -42,13 +41,6 @@ public class UploadCleanupJob {
         this.identityClient = identityClient;
         this.auditRepository = auditRepository;
         this.clock = clock;
-    }
-
-    /** Compatibility constructor for existing focused tests. */
-    public UploadCleanupJob(SubmissionRepositoryMarker submissionRepo,
-            SubmissionEventRepository eventRepo, IdentityClient identityClient,
-            JdbcTemplate jdbcTemplate, Clock clock) {
-        this(submissionRepo, eventRepo, identityClient, new SubmissionAuditRepository(jdbcTemplate), clock);
     }
 
     @Scheduled(cron = "${app.jobs.upload-cleanup-cron:0 */5 * * * *}")

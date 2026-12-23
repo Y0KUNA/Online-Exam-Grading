@@ -11,12 +11,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -37,7 +37,7 @@ import vn.edu.examgrading.submission.repository.FileReplacementRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 import vn.edu.examgrading.submission.storage.ObjectKeyFactory;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
@@ -51,14 +51,14 @@ import vn.edu.examgrading.submission.messaging.ValidationWorker;
 import vn.edu.examgrading.submission.messaging.SubmissionOutbox;
 
 @Service
-public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
+public class SubmissionUploadServiceImpl implements SubmissionService {
 
     private static final String PDF_CONTENT_TYPE = "application/pdf";
     private static final int DEFAULT_PAGE_LIMIT = 50;
     private static final int MAX_PAGE_LIMIT = 200;
     private static final Logger log = LoggerFactory.getLogger(SubmissionUploadServiceImpl.class);
 
-    private final SubmissionRepositoryMarker submissionRepo;
+    private final SubmissionRepository submissionRepo;
     private final PaperTemplateRepository templateRepo;
     private final SubmissionEventRepository eventRepo;
     private final ExamFileRepository examFileRepo;
@@ -76,7 +76,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
     private final SubmissionAuditRepository auditRepository;
 
     public SubmissionUploadServiceImpl(
-            SubmissionRepositoryMarker submissionRepo,
+            SubmissionRepository submissionRepo,
             PaperTemplateRepository templateRepo,
             SubmissionEventRepository eventRepo,
             ExamFileRepository examFileRepo,
@@ -90,7 +90,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             GradingClient gradingClient,
             RabbitTemplate rabbitTemplate,
             SubmissionOutbox outbox,
-            JdbcTemplate jdbcTemplate,
+            SubmissionAuditRepository auditRepository,
             @Value("${app.upload.ttl-minutes:10}") long uploadTtlMinutes) {
         this.submissionRepo = submissionRepo;
         this.templateRepo = templateRepo;
@@ -106,7 +106,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         this.gradingClient = gradingClient;
         this.rabbitTemplate = rabbitTemplate;
         this.outbox = outbox;
-        this.auditRepository = new SubmissionAuditRepository(jdbcTemplate);
+        this.auditRepository = auditRepository;
         this.uploadTtl = Duration.ofMinutes(uploadTtlMinutes);
     }
     // Kiểm tra bài thi có đủ tiêu chuẩn upload hay không
@@ -149,7 +149,8 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
                 request.examName(), request.examTime(), request.subject(), request.candidateName());
         Instant uploadExpiresAt = Instant.now(clock).plus(uploadTtl);
         submissionRepo.insertUploading(submissionId, examId, request.templateId(),
-            uploadExpiresAt, declared, objectKey);
+            uploadExpiresAt, declared, objectKey,
+            request.examVariant() == null || request.examVariant().isBlank() ? null : request.examVariant().trim());
 
         // Gọi Identity submission-bindings; lỗi 409 → rollback
         try {
@@ -238,6 +239,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             result.put("error", Map.of("code", s.failureCode(), "message", s.failureCode()));
         }
         if (pseudonym != null) result.put("pseudonym", pseudonym);
+        result.put("examVariant", s.examVariant());
         result.put("updatedAt", s.updatedAt());
         return result;
     }
@@ -271,7 +273,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         return result;
     }
 
-    private static final Pattern JWT_SUB = Pattern.compile("\"sub\"\\s*:\\s*\"([^\"]+)\"");
+    private static final ObjectMapper JWT_JSON = new ObjectMapper();
 
     @Override
     public Map<String, Object> updatePseudonym(UUID submissionId, UpdatePseudonymRequest request, String authorization) {
@@ -317,13 +319,13 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
                 if (parts.length >= 2) {
                     String payload = new String(
                         Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
-                    var matcher = JWT_SUB.matcher(payload);
-                    if (matcher.find()) {
-                        return matcher.group(1);
+                    JsonNode sub = JWT_JSON.readTree(payload).get("sub");
+                    if (sub != null && sub.isTextual()) {
+                        return sub.asText();
                     }
                 }
             }
-        } catch (RuntimeException ignored) { }
+        } catch (Exception ignored) { }
         return "EXAM_OFFICE";
     }
 

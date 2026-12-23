@@ -14,7 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import vn.edu.examgrading.submission.repository.ExamFileRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway.ObjectInfo;
 import vn.edu.examgrading.submission.storage.StorageUnavailableException;
@@ -30,7 +30,7 @@ class OrphanObjectCleanupJobTest {
 
     @Mock private ObjectStorageGateway gateway;
     @Mock private ExamFileRepository examFileRepo;
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
 
     private OrphanObjectCleanupJob job;
     private final Instant now = Instant.parse("2026-02-01T12:00:00Z");

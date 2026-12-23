@@ -53,14 +53,14 @@ class CandidateControllerTest {
         Map<String, Object> result = controller.add(examId,
             Map.of("candidateNumber", "001", "fullName", "Nguyen Van A", "className", "K66"));
 
-        verify(jdbc).update(startsWith("insert into candidate"), any(), any(), any(), any(), any());
+        verify(jdbc).update(startsWith("insert into candidate"), any(), any(), any(), any(), any(), any());
         assertEquals(candidateId, result.get("candidateId"));
     }
 
     @Test
     void add_duplicateNumber_throws409() {
         doThrow(new DataIntegrityViolationException("dup"))
-            .when(jdbc).update(startsWith("insert into candidate"), any(), any(), any(), any(), any());
+            .when(jdbc).update(startsWith("insert into candidate"), any(), any(), any(), any(), any(), any());
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
             () -> controller.add(examId, Map.of("candidateNumber", "001", "fullName", "A")));
@@ -78,7 +78,7 @@ class CandidateControllerTest {
         Map<String, Object> result = controller.update(examId, candidateId,
             Map.of("candidateNumber", "002"));
 
-        verify(jdbc).update(startsWith("update candidate set"), any(), any(), any(), any(), any());
+        verify(jdbc).update(startsWith("update candidate set"), any(), any(), any(), any(), any(), any());
         assertEquals("002", result.get("candidateNumber"));
     }
 

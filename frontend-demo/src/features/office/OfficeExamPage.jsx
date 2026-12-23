@@ -20,6 +20,12 @@ export default function OfficeExam({
 }) {
   const [uploadedCandidates, setUploadedCandidates] = useState({});
   const [uploadingCandidateId, setUploadingCandidateId] = useState(null);
+  const [bulkUpload, setBulkUpload] = useState({
+    uploading: false,
+    current: 0,
+    total: 0,
+    message: "",
+  });
   const [retryingSubmissionId, setRetryingSubmissionId] = useState(null);
   const [candidates, setCandidates] = useState([]);
   const [bindings, setBindings] = useState([]);
@@ -119,6 +125,114 @@ export default function OfficeExam({
       score,
     ];
   });
+
+  async function handleBulkUpload(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+
+    if (files.length === 0) {
+      return;
+    }
+
+    if (!exam.templateId) {
+      setCandidateError("Hãy chọn mẫu giấy thi trong Thiết lập trước khi tải bài.");
+      return;
+    }
+
+    const candidatesByNumber = new Map();
+    candidates.forEach((candidate) => {
+      const candidateNumber = String(candidate.candidateNumber).trim();
+      candidatesByNumber.set(candidateNumber, candidate);
+    });
+
+    const existingCandidateIds = new Set();
+    bindings.forEach((binding) => {
+      existingCandidateIds.add(binding.candidateId);
+    });
+
+    const uploadItems = [];
+    const skippedFiles = [];
+
+    files.forEach((file) => {
+      const fileNameWithoutExtension = file.name.replace(/\.pdf$/i, "").trim();
+      const candidate = candidatesByNumber.get(fileNameWithoutExtension);
+
+      if (!candidate) {
+        skippedFiles.push(`${file.name}: không tìm thấy số báo danh tương ứng`);
+        return;
+      }
+
+      if (existingCandidateIds.has(candidate.candidateId)) {
+        skippedFiles.push(`${file.name}: thí sinh này đã có bài nộp`);
+        return;
+      }
+
+      uploadItems.push({ file, candidate });
+    });
+
+    if (uploadItems.length === 0) {
+      setCandidateError(skippedFiles.join(". "));
+      return;
+    }
+
+    const failedFiles = [];
+    setCandidateError("");
+    setBulkUpload({
+      uploading: true,
+      current: 0,
+      total: uploadItems.length,
+      message: "Đang chuẩn bị tải bài…",
+    });
+
+    for (let index = 0; index < uploadItems.length; index += 1) {
+      const item = uploadItems[index];
+
+      setBulkUpload({
+        uploading: true,
+        current: index + 1,
+        total: uploadItems.length,
+        message: `Đang tải ${item.file.name}`,
+      });
+
+      try {
+        await examApi.uploadSubmission(exam, item.candidate, item.file, {
+          templateId: exam.templateId,
+        });
+
+        setUploadedCandidates((current) => ({
+          ...current,
+          [item.candidate.candidateNumber]: true,
+        }));
+      } catch (cause) {
+        failedFiles.push(`${item.file.name}: ${cause.message || "không thể tải lên"}`);
+      }
+    }
+
+    const successCount = uploadItems.length - failedFiles.length;
+    const messages = [`Đã tải ${successCount}/${uploadItems.length} bài.`];
+
+    if (skippedFiles.length > 0) {
+      messages.push(`Bỏ qua: ${skippedFiles.join(". ")}.`);
+    }
+
+    if (failedFiles.length > 0) {
+      messages.push(`Lỗi: ${failedFiles.join(". ")}.`);
+    }
+
+    setBulkUpload({
+      uploading: false,
+      current: uploadItems.length,
+      total: uploadItems.length,
+      message: messages.join(" "),
+    });
+
+    if (failedFiles.length > 0) {
+      setCandidateError(messages.join(" "));
+    }
+
+    refresh();
+  }
+
   return (
     <>
       <Header crumb="PHÒNG KHẢO THÍ / KỲ THI" title={exam.name}>
@@ -152,7 +266,28 @@ export default function OfficeExam({
                   : "Chọn tệp PDF ở đúng dòng thí sinh"}
               </p>
             </div>
+            <label className="upload-btn">
+              ⇧ {bulkUpload.uploading ? "Đang tải hàng loạt…" : "Tải nhiều bài thi"}
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                multiple
+                disabled={
+                  candidatesLoading ||
+                  bulkUpload.uploading ||
+                  !exam.templateId
+                }
+                onChange={handleBulkUpload}
+              />
+            </label>
           </div>
+          
+          {bulkUpload.message && (
+            <p className={bulkUpload.uploading ? "api-state" : "success"}>
+              {bulkUpload.message}
+              {bulkUpload.uploading && ` (${bulkUpload.current}/${bulkUpload.total})`}
+            </p>
+          )}
           {candidateError && (
             <p className="form-error">
               Không thể tải danh sách thí sinh: {candidateError}

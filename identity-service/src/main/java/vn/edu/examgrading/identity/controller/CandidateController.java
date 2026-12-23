@@ -27,7 +27,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
-/** EXAM_OFFICE-only roster boundary; PII never leaves Identity for grading paths. */
+/**
+ * EXAM_OFFICE-only roster boundary; PII never leaves Identity for grading
+ * paths.
+ */
 @RestController
 @RequestMapping("/api/v1/exams/{examId}/candidates")
 @PreAuthorize("hasRole('EXAM_OFFICE')")
@@ -41,7 +44,9 @@ public class CandidateController {
     @GetMapping
     public Map<String, Object> list(@PathVariable UUID examId, @RequestParam(required = false) String query) {
         String q = query == null ? "%" : "%" + query.trim() + "%";
-        return Map.of("items", jdbc.queryForList("select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\",exam_variant as \"examVariant\" from candidate where exam_id=? and (candidate_number ilike ? or full_name ilike ?) order by candidate_number", examId, q, q));
+        return Map.of("items", jdbc.queryForList(
+                "select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\",exam_variant as \"examVariant\" from candidate where exam_id=? and (candidate_number ilike ? or full_name ilike ?) order by candidate_number",
+                examId, q, q));
     }
 
     // ---------- G4: single-candidate CRUD (spec §endpoint table) ----------
@@ -56,34 +61,39 @@ public class CandidateController {
         String examVariant = optional(text(body, "examVariant"));
         UUID candidateId = UUID.randomUUID();
         try {
-            jdbc.update("insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name,exam_variant) values(?,?,?,?,?,?)",
-                candidateId, examId, number, fullName, className, examVariant);
+            jdbc.update(
+                    "insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name,exam_variant) values(?,?,?,?,?,?)",
+                    candidateId, examId, number, fullName, className, examVariant);
         } catch (DataIntegrityViolationException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "DUPLICATE_CANDIDATE_NUMBER");
         }
         return candidateProjection(examId, candidateId);
     }
 
-    /** PATCH /candidates/{cid} — merge editable fields; candidate must belong to the exam. */
+    /**
+     * PATCH /candidates/{cid} — merge editable fields; candidate must belong to the
+     * exam.
+     */
     @PatchMapping("/{candidateId}")
     public Map<String, Object> update(@PathVariable UUID examId, @PathVariable UUID candidateId,
             @RequestBody Map<String, Object> body) {
         Map<String, Object> current = findCandidate(examId, candidateId);
         String number = body.containsKey("candidateNumber")
-            ? required(text(body, "candidateNumber"), "candidateNumber")
-            : (String) current.get("candidateNumber");
+                ? required(text(body, "candidateNumber"), "candidateNumber")
+                : (String) current.get("candidateNumber");
         String fullName = body.containsKey("fullName")
-            ? required(text(body, "fullName"), "fullName")
-            : (String) current.get("fullName");
+                ? required(text(body, "fullName"), "fullName")
+                : (String) current.get("fullName");
         String className = body.containsKey("className")
-            ? optional(text(body, "className"))
-            : (String) current.get("className");
+                ? optional(text(body, "className"))
+                : (String) current.get("className");
         String examVariant = body.containsKey("examVariant")
-            ? optional(text(body, "examVariant"))
-            : (String) current.get("examVariant");
+                ? optional(text(body, "examVariant"))
+                : (String) current.get("examVariant");
         try {
-            jdbc.update("update candidate set candidate_number=?,full_name=?,class_name=?,exam_variant=? where candidate_id=? and exam_id=?",
-                number, fullName, className, examVariant, candidateId, examId);
+            jdbc.update(
+                    "update candidate set candidate_number=?,full_name=?,class_name=?,exam_variant=? where candidate_id=? and exam_id=?",
+                    number, fullName, className, examVariant, candidateId, examId);
         } catch (DataIntegrityViolationException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "DUPLICATE_CANDIDATE_NUMBER");
         }
@@ -95,8 +105,8 @@ public class CandidateController {
     public Map<String, Object> remove(@PathVariable UUID examId, @PathVariable UUID candidateId) {
         findCandidate(examId, candidateId);
         Integer bindings = jdbc.queryForObject(
-            "select count(*) from submission_binding where exam_id=? and candidate_id=?",
-            Integer.class, examId, candidateId);
+                "select count(*) from submission_binding where exam_id=? and candidate_id=?",
+                Integer.class, examId, candidateId);
         if (bindings != null && bindings > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "CANDIDATE_HAS_SUBMISSION");
         }
@@ -106,9 +116,10 @@ public class CandidateController {
 
     private Map<String, Object> findCandidate(UUID examId, UUID candidateId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-            "select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\",exam_variant as \"examVariant\" from candidate where candidate_id=? and exam_id=?",
-            candidateId, examId);
-        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CANDIDATE_NOT_FOUND");
+                "select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\",exam_variant as \"examVariant\" from candidate where candidate_id=? and exam_id=?",
+                candidateId, examId);
+        if (rows.isEmpty())
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CANDIDATE_NOT_FOUND");
         return rows.getFirst();
     }
 
@@ -126,13 +137,15 @@ public class CandidateController {
     }
 
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public Map<String, Object> importRoster(@PathVariable UUID examId, @RequestPart("file") MultipartFile file) throws IOException {
+    public Map<String, Object> importRoster(@PathVariable UUID examId, @RequestPart("file") MultipartFile file)
+            throws IOException {
         String filename = file.getOriginalFilename();
         if (file.isEmpty() || filename == null || !filename.toLowerCase(Locale.ROOT).endsWith(".csv")) {
             throw new IllegalArgumentException("file must be a non-empty CSV file");
         }
         List<CsvRecord> records = parseCsv(new String(file.getBytes(), StandardCharsets.UTF_8));
-        if (records.isEmpty()) throw new IllegalArgumentException("CSV file must include a header row");
+        if (records.isEmpty())
+            throw new IllegalArgumentException("CSV file must include a header row");
         Map<String, Integer> columns = headerColumns(records.removeFirst().values());
         requireColumn(columns, "candidateNumber");
         requireColumn(columns, "fullName");
@@ -140,18 +153,39 @@ public class CandidateController {
         int inserted = 0;
         List<Map<String, Object>> errors = new ArrayList<>();
         for (CsvRecord record : records) {
-            if (record.values().stream().allMatch(value -> value.isBlank())) continue;
+            if (record.values().stream().allMatch(value -> value.isBlank()))
+                continue;
             try {
                 String number = required(value(record.values(), columns, "candidateNumber"), "candidateNumber");
                 String fullName = required(value(record.values(), columns, "fullName"), "fullName");
                 String className = value(record.values(), columns, "className");
                 String examVariant = value(record.values(), columns, "examVariant");
-                jdbc.update("insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name,exam_variant) values(?,?,?,?,?,?)", UUID.randomUUID(), examId, number, fullName, className == null || className.isBlank() ? null : className.trim(), examVariant == null || examVariant.isBlank() ? null : examVariant.trim());
+                jdbc.update("""
+                        INSERT INTO candidate(
+                            candidate_id, exam_id, candidate_number,
+                            full_name, class_name, exam_variant
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (exam_id, candidate_number)
+                        DO UPDATE SET
+                            full_name = EXCLUDED.full_name,
+                            class_name = EXCLUDED.class_name,
+                            exam_variant = EXCLUDED.exam_variant
+                        """,
+                        UUID.randomUUID(),
+                        examId,
+                        number,
+                        fullName,
+                        className == null || className.isBlank() ? null : className.trim(),
+                        examVariant == null || examVariant.isBlank() ? null : examVariant.trim());
+
                 inserted++;
             } catch (DataIntegrityViolationException exception) {
-                errors.add(error(record.line(), "DUPLICATE_CANDIDATE_NUMBER", "candidateNumber already exists in this exam"));
+                errors.add(error(record.line(), "DUPLICATE_CANDIDATE_NUMBER",
+                        "candidateNumber already exists in this exam"));
             } catch (Exception exception) {
-                errors.add(error(record.line(), "INVALID_ROSTER_ROW", exception.getMessage() == null ? "Invalid row" : exception.getMessage()));
+                errors.add(error(record.line(), "INVALID_ROSTER_ROW",
+                        exception.getMessage() == null ? "Invalid row" : exception.getMessage()));
             }
         }
         return Map.of("inserted", inserted, "rejected", errors.size(), "errors", errors);
@@ -164,17 +198,23 @@ public class CandidateController {
     private static Map<String, Integer> headerColumns(List<String> headers) {
         Map<String, Integer> columns = new LinkedHashMap<>();
         for (int index = 0; index < headers.size(); index++) {
-            String header = headers.get(index).replace("\uFEFF", "").trim().replaceAll("[-_\\s]", "").toLowerCase(Locale.ROOT);
-            if (header.equals("candidatenumber")) columns.put("candidateNumber", index);
-            if (header.equals("fullname")) columns.put("fullName", index);
-            if (header.equals("classname")) columns.put("className", index);
-            if (header.equals("examvariant") || header.equals("made") || header.equals("examcode")) columns.put("examVariant", index);
+            String header = headers.get(index).replace("\uFEFF", "").trim().replaceAll("[-_\\s]", "")
+                    .toLowerCase(Locale.ROOT);
+            if (header.equals("candidatenumber"))
+                columns.put("candidateNumber", index);
+            if (header.equals("fullname"))
+                columns.put("fullName", index);
+            if (header.equals("classname"))
+                columns.put("className", index);
+            if (header.equals("examvariant") || header.equals("made") || header.equals("examcode"))
+                columns.put("examVariant", index);
         }
         return columns;
     }
 
     private static void requireColumn(Map<String, Integer> columns, String name) {
-        if (!columns.containsKey(name)) throw new IllegalArgumentException("CSV header must include " + name);
+        if (!columns.containsKey(name))
+            throw new IllegalArgumentException("CSV header must include " + name);
     }
 
     private static String value(List<String> row, Map<String, Integer> columns, String name) {
@@ -183,7 +223,8 @@ public class CandidateController {
     }
 
     private static String required(String value, String name) {
-        if (value == null || value.isBlank()) throw new IllegalArgumentException(name + " is required");
+        if (value == null || value.isBlank())
+            throw new IllegalArgumentException(name + " is required");
         return value.trim();
     }
 
@@ -200,12 +241,14 @@ public class CandidateController {
                 if (quoted && index + 1 < content.length() && content.charAt(index + 1) == '"') {
                     cell.append('"');
                     index++;
-                } else quoted = !quoted;
+                } else
+                    quoted = !quoted;
             } else if (current == ',' && !quoted) {
                 row.add(cell.toString());
                 cell.setLength(0);
             } else if ((current == '\n' || current == '\r') && !quoted) {
-                if (current == '\r' && index + 1 < content.length() && content.charAt(index + 1) == '\n') index++;
+                if (current == '\r' && index + 1 < content.length() && content.charAt(index + 1) == '\n')
+                    index++;
                 row.add(cell.toString());
                 records.add(new CsvRecord(recordLine, List.copyOf(row)));
                 row.clear();
@@ -214,10 +257,12 @@ public class CandidateController {
                 recordLine = line;
             } else {
                 cell.append(current);
-                if (current == '\n') line++;
+                if (current == '\n')
+                    line++;
             }
         }
-        if (quoted) throw new IllegalArgumentException("CSV contains an unclosed quoted field");
+        if (quoted)
+            throw new IllegalArgumentException("CSV contains an unclosed quoted field");
         if (cell.length() > 0 || !row.isEmpty()) {
             row.add(cell.toString());
             records.add(new CsvRecord(recordLine, List.copyOf(row)));
@@ -225,5 +270,6 @@ public class CandidateController {
         return records;
     }
 
-    private record CsvRecord(int line, List<String> values) { }
+    private record CsvRecord(int line, List<String> values) {
+    }
 }

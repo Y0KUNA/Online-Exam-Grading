@@ -466,6 +466,11 @@ public class AssignmentService {
         if (submissionInfo != null && submissionInfo.get("examVariant") != null) {
             result.put("examVariant", submissionInfo.get("examVariant"));
         }
+        // Trạng thái submission (không phải assignment) — FE cần để quyết định
+        // hiển thị "Báo cáo vấn đề" (BE chỉ nhận GRADER_FLAG khi GRADING).
+        if (submissionInfo != null && submissionInfo.get("status") != null) {
+            result.put("submissionStatus", submissionInfo.get("status"));
+        }
         result.put("anonymizedFileAccessUrl", file.get("url")); result.put("fileAccessExpiresAt", file.get("expiresAt")); result.put("questions", questions);
         result.put("label", labelsFor(java.util.List.of((UUID) attempt.get("submissionId")))
             .get(attempt.get("assignmentId")));

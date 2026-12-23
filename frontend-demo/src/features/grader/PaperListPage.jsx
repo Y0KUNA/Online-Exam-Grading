@@ -40,6 +40,9 @@ export default function PaperList({ exam, submissions, back, grade }) {
             headers={["Số phách", "Tổng", "Trạng thái", ""]}
             rows={papers}
             statusAt={2}
+            rowKey={(row, index) =>
+              submissions[index]?.assignmentId ?? row[0]
+            }
             action={(r, index) => (
               <Button
                 className="link"

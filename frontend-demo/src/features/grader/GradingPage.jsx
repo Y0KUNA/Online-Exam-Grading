@@ -67,6 +67,7 @@ export default function Grading({
         onToolbarChange?.({
           disabled: nextStatus === "CONFIRMED",
           completed: nextStatus === "CONFIRMED",
+          canReport: context.submissionStatus === "GRADING",
         });
       } catch (cause) {
         if (cause.name !== "AbortError")
@@ -134,7 +135,6 @@ export default function Grading({
       complete: requestComplete,
       disabled: saving || status === "CONFIRMED",
       completed: status === "CONFIRMED",
-      canReport: assignment?.status === "GRADING",
       report: async () => {
         const reason = window.prompt("Mô tả vấn đề cần Hội đồng xử lý:");
         if (!reason?.trim() || !assignment?.submissionId) return;

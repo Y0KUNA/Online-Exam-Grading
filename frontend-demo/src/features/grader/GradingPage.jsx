@@ -2,151 +2,11 @@ import { useEffect, useState } from "react";
 import { gradingApi } from "../../api/index.js";
 import Button from "../../components/Button";
 import Modal from "../../components/Modal";
-import Table from "../../components/Table";
 import Status from "../../components/Status";
-import Header from "../../components/workspace/Header";
-import { paperRows } from "../shared/paperRows";
+import Scan from "./Scan";
+import RubricPdf from "./RubricPdf";
 
-function GraderHome({ exams, open, user }) {
-  const assignedCount = exams.reduce(
-    (total, exam) => total + Number(exam.submitted ?? 0),
-    0,
-  );
-  return (
-    <>
-      <Header crumb="GIÁM KHẢO · BÀI ĐƯỢC PHÂN CÔNG" title="Kỳ thi cần chấm">
-        <span className="user">
-          {user?.fullName ?? "Giám khảo"}
-          <br />
-          <small>Giám khảo</small>
-        </span>
-      </Header>
-      <main className="content">
-        <div className="welcome">
-          <div>
-            <h2>Chào giám khảo {user?.fullName ?? ""}</h2>
-            <p>
-              Bạn có <b>{assignedCount} bài làm</b> được phân công trong{" "}
-              {exams.length} kỳ thi.
-            </p>
-          </div>
-          <small>
-            Kỳ thi được phân công
-            <br />
-            <b>{exams.length}</b>
-          </small>
-        </div>
-        {exams.map((exam) => {
-          const count = Number(exam.submitted ?? 0);
-          return (
-            <button
-              className="assigned"
-              key={exam.examId}
-              onClick={() => open(exam.examId)}
-            >
-              <div>
-                <p className="exam-id">{exam.id}</p>
-                <h2>{exam.name}</h2>
-                <p>
-                  <span className="exam-subject">{exam.subject}</span> · Kỳ thi
-                  lúc {exam.time}
-                </p>
-              </div>
-              <div>
-                <b>{count.toString().padStart(2, "0")}</b>
-                <span>bài được giao</span>　→
-              </div>
-            </button>
-          );
-        })}
-      </main>
-    </>
-  );
-}
-function PaperList({ exam, submissions, back, grade }) {
-  const papers = paperRows(submissions);
-  const completedCount = papers.filter((row) => row[2] === "Đã chấm").length;
-  return (
-    <>
-      <Header crumb="GIÁM KHẢO / KỲ THI" title="Bài làm được phân công">
-        <Button className="secondary" onClick={back}>
-          ← Kỳ thi của tôi
-        </Button>
-      </Header>
-      <main className="content">
-        <div className="detail">
-          <div>
-            <p className="exam-id">{exam.id}</p>
-            <h2>{exam.name}</h2>
-            <p>
-              <span className="exam-subject">{exam.subject}</span> · Điểm tối đa
-              10
-            </p>
-          </div>
-          <div className="badge">
-            {completedCount.toString().padStart(2, "0")} /{" "}
-            {papers.length.toString().padStart(2, "0")} hoàn thành
-          </div>
-        </div>
-        <section className="table-box">
-          <div className="section-head">
-            <div>
-              <h2>Danh sách bài làm</h2>
-            </div>
-            <Status>Chấm độc lập</Status>
-          </div>
-          <Table
-            headers={["Số phách", "Tổng", "Trạng thái", ""]}
-            rows={papers}
-            statusAt={2}
-            action={(r, index) => (
-              <Button
-                className="link"
-                onClick={() => grade(submissions[index])}
-              >
-                {r[2] === "Đã chấm" ? "Xem lượt chấm" : "Bắt đầu chấm →"}
-              </Button>
-            )}
-          />
-        </section>
-      </main>
-    </>
-  );
-}
-function Scan({ pseudonym, url }) {
-  return (
-    <div className="scan">
-      <div>
-        <strong>PHÁCH: {pseudonym}</strong>
-      </div>
-      {url ? (
-        <iframe title={`Bài làm ${pseudonym}`} src={url} className="scan-pdf" />
-      ) : (
-        <article>
-          <h3>Không có bản bài làm</h3>
-          <p>Không thể lấy URL bản ẩn danh từ máy chủ.</p>
-        </article>
-      )}
-    </div>
-  );
-}
-function RubricPdf({ url }) {
-  return (
-    <div className="scan rubric-pdf-document">
-      <div>
-        <strong>HƯỚNG DẪN CHẤM</strong>
-      </div>
-      {url ? (
-        <iframe title="PDF hướng dẫn chấm" src={url} className="scan-pdf" />
-      ) : (
-        <article>
-          <h3>Chưa có PDF hướng dẫn chấm</h3>
-        </article>
-      )}
-    </div>
-  );
-}
-function Grading({
+export default function Grading({
   back,
   assignment,
   onCompleted,
@@ -394,5 +254,4 @@ function Grading({
   );
 }
 
-export { GraderHome, PaperList, Scan, RubricPdf, Grading };
 

@@ -30,7 +30,7 @@ import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.MaskRegions;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.Region;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 
 /**
@@ -46,7 +46,7 @@ public class AnonymizationPreviewService {
     /** Placeholder số phách for MASKED previews — never persisted, no Identity call. */
     private static final String PREVIEW_PSEUDONYM = "PHÁCH";
 
-    private final SubmissionRepositoryMarker submissionRepo;
+    private final SubmissionRepository submissionRepo;
     private final ExamFileRepository examFileRepo;
     private final PaperTemplateRepository templateRepo;
     private final ObjectStorageGateway storage;
@@ -66,7 +66,7 @@ public class AnonymizationPreviewService {
     private final ConcurrentHashMap<String, ArrayDeque<Instant>> hits = new ConcurrentHashMap<>();
 
     public AnonymizationPreviewService(
-            SubmissionRepositoryMarker submissionRepo,
+            SubmissionRepository submissionRepo,
             ExamFileRepository examFileRepo,
             PaperTemplateRepository templateRepo,
             ObjectStorageGateway storage,

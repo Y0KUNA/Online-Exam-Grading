@@ -29,7 +29,7 @@ import vn.edu.examgrading.examgrading.repository.AssignmentRepository;
 import vn.edu.examgrading.examgrading.repository.GradingAttemptRepository;
 import vn.edu.examgrading.examgrading.storage.RubricFileStorage;
 
-/** Owns local assignment and grading-attempt lifecycle data. */
+/** Sở hữu dữ liệu vòng đời assignment và grading-attempt ở local. */
 @Service
 @SuppressWarnings("null")
 public class AssignmentService {
@@ -51,18 +51,18 @@ public class AssignmentService {
         this.submissions = submissions; this.rubricFiles = rubricFiles;
         this.identity = identity; this.resultClient = resultClient; this.outbox = outbox;
     }
-    /** Compatibility constructor for focused tests that do not use rubric PDFs or pseudonyms. */
+    /** Constructor tương thích cho test tập trung không dùng rubric PDF hay pseudonym. */
     public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions) { this(jdbc, submissions, null, null, null); }
-    /** Compatibility constructor for focused tests that do not use pseudonyms. */
+    /** Constructor tương thích cho test tập trung không dùng pseudonym. */
     public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions, RubricFileStorage rubricFiles) {
         this(jdbc, submissions, rubricFiles, null, null);
     }
-    /** Compatibility constructor for focused tests that do not call Result. */
+    /** Constructor tương thích cho test tập trung không gọi Result. */
     public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions, RubricFileStorage rubricFiles,
             IdentityClient identity) {
         this(jdbc, submissions, rubricFiles, identity, null, null);
     }
-    /** Compatibility constructor for focused tests that do not use the outbox. */
+    /** Constructor tương thích cho test tập trung không dùng outbox. */
     public AssignmentService(JdbcTemplate jdbc, SubmissionClient submissions, RubricFileStorage rubricFiles,
             IdentityClient identity, ResultClient resultClient) {
         this(jdbc, submissions, rubricFiles, identity, resultClient, null);
@@ -75,15 +75,15 @@ public class AssignmentService {
         if (submissions.isEmpty() || graders.isEmpty()) throw new IllegalArgumentException("submissionIds and graderIds are required");
         if (new HashSet<>(submissions).size() != submissions.size() || new HashSet<>(graders).size() != graders.size()) throw new IllegalArgumentException("submissionIds and graderIds must not contain duplicates");
         Map<String, Object> exam = assignmentRepository.findGradingConfiguration(examId);
-        // Q-08: bulk assignment is only allowed while the exam is ACTIVE.
+        // Q-08: bulk assignment chỉ được phép khi kỳ thi đang ACTIVE.
         if (!"ACTIVE".equals(exam.get("status"))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "EXAM_NOT_ACTIVE");
         }
         int requiredGraders = ((Number) exam.get("graderCount")).intValue();
         boolean cross = Boolean.TRUE.equals(exam.get("crossGradingEnabled"));
         if ((cross && graders.size() != requiredGraders) || (!cross && graders.size() != 1)) throw new IllegalArgumentException("GRADER_COUNT_MISMATCH");
-        // G3/Q-B1: once an exam registers graders, bulk assign only accepts
-        // registry members; an empty registry keeps the legacy any-GRADER pool.
+        // G3/Q-B1: khi kỳ thi đã đăng ký giám khảo, bulk assign chỉ nhận
+        // thành viên registry; registry rỗng giữ pool GRADER tùy ý kiểu cũ.
         List<UUID> registered = assignmentRepository.findRegisteredGraderIds(examId);
         if (!registered.isEmpty()) {
             HashSet<UUID> allowed = new HashSet<>(registered);
@@ -105,9 +105,9 @@ public class AssignmentService {
             created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId,
                 "graderId", graderId, "status", "ASSIGNED", "restored", restored));
         }
-        // Submission owns the status rendered by the Exam Office. §12: the
-        // status call goes through the outbox in the same transaction; without
-        // it (focused tests) the legacy sync call is kept — it is idempotent.
+        // Submission sở hữu status mà Văn phòng hiển thị. §12: call status đi
+        // qua outbox trong cùng transaction; không có outbox (test tập trung)
+        // thì giữ call sync cũ — vốn idempotent.
         for (UUID submissionId : submissions) {
             if (outbox != null) {
                 enqueueStatus(submissionId, "GRADING", null, 0, null,
@@ -120,9 +120,9 @@ public class AssignmentService {
     }
 
     /**
-     * Returns only anonymous, initial-grading totals. The UI combines this with
-     * submission status and review state; regrade attempts are deliberately not
-     * included as they belong to the review workflow.
+     * Chỉ trả tổng điểm chấm ban đầu, ẩn danh. UI kết hợp với status submission
+     * và trạng thái review; attempt regrade cố ý không đưa vào vì thuộc luồng
+     * review.
      */
     public List<Map<String, Object>> councilOverview(UUID examId) {
         List<Map<String, Object>> scoreRows = jdbc.queryForList("""
@@ -170,13 +170,13 @@ public class AssignmentService {
     }
 
     /**
-     * SINGLE_REVIEW assignment (R00 task 7 / T15b): one grader re-grades a
-     * submission under a council-authorized REGRADE review. The review must be
-     * probed on Result ({@code GET /internal/v1/reviews/{id}/state}) and be
-     * {@code ACTION_AUTHORIZED(REGRADE)}; the assignment carries
-     * {@code review_id} so its attempts are {@code is_regrade} (FR-024).
-     * Naturally idempotent per (submission, grader, review); the
-     * REVIEW_REQUIRED→GRADING status sync retries on every call until it lands.
+     * Assignment SINGLE_REVIEW (R00 task 7 / T15b): một giám khảo chấm lại
+     * submission dưới review REGRADE đã được hội đồng authorize. Review phải
+     * probe trên Result ({@code GET /internal/v1/reviews/{id}/state}) và ở
+     * {@code ACTION_AUTHORIZED(REGRADE)}; assignment mang {@code review_id}
+     * nên attempt của nó là {@code is_regrade} (FR-024). Idempotent tự nhiên
+     * theo (submission, grader, review); sync status REVIEW_REQUIRED→GRADING
+     * retry ở mỗi call cho đến khi thành công.
      */
     @Transactional
     public Map<String, Object> singleReviewAssign(UUID submissionId, SingleReviewAssignmentRequest request) {
@@ -218,7 +218,7 @@ public class AssignmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_SUBMISSION_MISMATCH");
         }
 
-        // The exam is inherited from the submission's prior grading assignments.
+        // exam_id kế thừa từ các grading assignment trước của submission.
         List<UUID> examIds = jdbc.queryForList(
             "select distinct exam_id from grading_assignment where submission_id=?", UUID.class, submissionId);
         if (examIds.isEmpty()) {
@@ -227,9 +227,9 @@ public class AssignmentService {
         UUID examId = examIds.getFirst();
         UUID graderId = request.graderId();
 
-        // T15b precondition: the submission must be REVIEW_REQUIRED (or already
-        // GRADING on retry). Checked inside the tx so an illegal status rolls
-        // the assignment back instead of committing orphaned work.
+        // Điều kiện tiên quyết T15b: submission phải REVIEW_REQUIRED (hoặc đã
+        // GRADING khi retry). Kiểm tra trong tx để status bất hợp lệ rollback
+        // assignment thay vì commit công việc mồ côi.
         boolean needsStatusSync = false;
         if (submissions != null) {
             Map<String, Object> sub;
@@ -261,9 +261,9 @@ public class AssignmentService {
                 """, assignmentId, examId, submissionId, graderId, reviewId);
         }
 
-        // T15b: REVIEW_REQUIRED → GRADING once the regrade assignment exists.
-        // §12: outbox event in the same transaction; legacy path stays
-        // afterCommit so the HTTP call never runs inside the tx.
+        // T15b: REVIEW_REQUIRED → GRADING khi assignment regrade đã tồn tại.
+        // §12: event outbox trong cùng transaction; đường cũ giữ afterCommit để
+        // HTTP call không bao giờ chạy trong tx.
         if (needsStatusSync) {
             if (outbox != null) {
                 enqueueStatus(submissionId, "GRADING", "REVIEW_REQUIRED", 100, null,
@@ -273,7 +273,7 @@ public class AssignmentService {
                     try {
                         submissions.changeStatus(submissionId, "GRADING", "REVIEW_REQUIRED", 100, null);
                     } catch (Exception ignored) {
-                        // statusSync PENDING — retried on the next SINGLE_REVIEW call.
+                        // statusSync PENDING — retry ở lần gọi SINGLE_REVIEW sau.
                     }
                 });
             }
@@ -283,9 +283,9 @@ public class AssignmentService {
     }
 
     /**
-     * Replace-file saga step (§4.4): discards DRAFT attempts and cancels open
-     * assignments for a submission. Blocked by ATTEMPTS_EXIST when any attempt is
-     * CONFIRMED. Naturally idempotent — a replay finds no open work.
+     * Bước saga replace-file (§4.4): hủy attempt DRAFT và cancel assignment
+     * đang mở của submission. Bị chặn bởi ATTEMPTS_EXIST khi có attempt
+     * CONFIRMED. Idempotent tự nhiên — replay không thấy công việc mở nào.
      */
     @Transactional
     public Map<String, Object> discardOpenWork(UUID submissionId) {
@@ -310,10 +310,10 @@ public class AssignmentService {
     }
 
     /**
-     * T23 withdraw/dismiss of a REMARK review: cancels the review's regrade
-     * assignments and discards their DRAFT attempts. CONFIRMED regrade attempts
-     * stay as history (FR-024); non-review (GK/CL) work is untouched.
-     * Naturally idempotent — a replay finds nothing open.
+     * T23 withdraw/dismiss review REMARK: cancel assignment regrade của review
+     * và hủy attempt DRAFT của chúng. Attempt regrade CONFIRMED giữ lại làm
+     * lịch sử (FR-024); công việc không liên quan review (GK/CL) không đụng.
+     * Idempotent tự nhiên — replay không thấy gì đang mở.
      */
     @Transactional
     public Map<String, Object> discardRegrade(UUID reviewId) {
@@ -364,7 +364,8 @@ public class AssignmentService {
 
     public Map<String, Object> listAssignments(UUID graderId) {
         List<Map<String, Object>> items = jdbc.queryForList("select assignment_id as \"assignmentId\",exam_id as \"examId\",submission_id as \"submissionId\",grader_id as \"graderId\",status,assigned_at as \"assignedAt\" from grading_assignment where grader_id=? order by assigned_at desc", graderId);
-        // Graders only ever see the pseudonym, never candidate identity (E-08).
+        // Graders chỉ bao giờ thấy pseudonym, không bao giờ thấy định danh
+        // thí sinh (E-08).
         if (identity != null && !items.isEmpty()) {
             List<UUID> submissionIds = items.stream().map(i -> (UUID) i.get("submissionId")).distinct().toList();
             Map<UUID, String> pseudonyms = identity.pseudonyms(submissionIds);
@@ -376,9 +377,9 @@ public class AssignmentService {
     }
 
     /**
-     * GK/CL labels (D-07, R00 task 11): normal assignments of a submission are
-     * numbered GK1..GKn by assigned_at; review-linked (regrade) assignments are
-     * numbered CL1..CLn the same way. Keyed by assignmentId.
+     * Nhãn GK/CL (D-07, R00 task 11): assignment thường của một submission được
+     * đánh số GK1..GKn theo assigned_at; assignment gắn review (regrade) được
+     * đánh số CL1..CLn tương tự. Key theo assignmentId.
      */
     private Map<UUID, String> labelsFor(List<UUID> submissionIds) {
         if (submissionIds.isEmpty()) return Map.of();
@@ -398,9 +399,9 @@ public class AssignmentService {
     @Transactional
     public Map<String, Object> startAttempt(UUID assignmentId) {
         List<Map<String, Object>> existing = attemptRepository.findByAssignment(assignmentId);
-        // CANCELLED work leaves its DRAFT attempt as DISCARDED for audit. A
-        // restored assignment must start a new attempt, not reopen that
-        // historical row and inherit its terminal status.
+        // Công việc CANCELLED để attempt DRAFT thành DISCARDED phục vụ audit.
+        // Assignment được restore phải bắt đầu attempt mới, không mở lại dòng
+        // lịch sử và thừa hưởng status kết thúc của nó.
         for (int index = existing.size() - 1; index >= 0; index--) {
             Map<String, Object> attempt = existing.get(index);
             String status = String.valueOf(attempt.get("status"));
@@ -456,9 +457,15 @@ public class AssignmentService {
         QuestionTree.attachCriteria(questions, criteriaByQuestion);
         List<Map<String, Object>> rubrics = jdbc.queryForList("select rubric_id as \"rubricId\",version,content::text as content,file_name as \"fileName\",object_key as \"objectKey\" from rubric where exam_id=? and status='ACTIVE' order by version desc limit 1", examId);
         Map<String, Object> file = submissions.anonymizedAccess((UUID) attempt.get("submissionId"));
+        // Mã đề thi (exam_variant) đi kèm submission từ lúc upload; context trả ra
+        // để grader/UI chọn cấu trúc (câu hỏi/rubric) tương ứng với mã đề.
+        Map<String, Object> submissionInfo = submissions.submission((UUID) attempt.get("submissionId"));
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("attemptId", attemptId); result.put("submissionId", attempt.get("submissionId"));
         result.put("examId", attempt.get("examId")); result.put("status", attempt.get("status"));
+        if (submissionInfo != null && submissionInfo.get("examVariant") != null) {
+            result.put("examVariant", submissionInfo.get("examVariant"));
+        }
         result.put("anonymizedFileAccessUrl", file.get("url")); result.put("fileAccessExpiresAt", file.get("expiresAt")); result.put("questions", questions);
         result.put("label", labelsFor(java.util.List.of((UUID) attempt.get("submissionId")))
             .get(attempt.get("assignmentId")));
@@ -568,8 +575,8 @@ public class AssignmentService {
         jdbc.update("update grading_assignment set status='COMPLETED' where assignment_id=?", attempt.get("assignmentId"));
         // §9.1: exam-grading chỉ báo "attempt confirmed"; Result quyết định
         // submission → COMPLETED hay REVIEW_REQUIRED (SCORE_DIFFERENCE). §12:
-        // the outbox event commits atomically with the CONFIRMED write, so the
-        // relay always observes the committed state.
+        // event outbox commit nguyên tử cùng lần ghi CONFIRMED nên relay luôn
+        // thấy trạng thái đã commit.
         UUID submissionId = (UUID) attempt.get("submissionId");
         if (outbox != null) {
             outbox.enqueue(submissionId, "result.attempts-confirmed", "result-review-service",
@@ -584,7 +591,7 @@ public class AssignmentService {
             """, attemptId);
     }
 
-    /** §12 outbox enqueue for a submission status transition. */
+    /** §12 outbox enqueue cho chuyển trạng thái submission. */
     private void enqueueStatus(UUID submissionId, String newStatus, String expectedStatus,
             int progress, String reasonCode, String idempotencyKey) {
         java.util.Map<String, Object> payload = new java.util.HashMap<>();
@@ -597,11 +604,11 @@ public class AssignmentService {
     }
 
     /**
-     * FR-002: validates an optional criterion breakdown against the question's
-     * criteria and returns its JSON snapshot, or null when absent. Every
-     * criterionId must belong to the question, each score must stay within the
-     * criterion max, and the breakdown must sum exactly to the question score —
-     * otherwise 422 {@code CRITERIA_SUM_MISMATCH}.
+     * FR-002: validate breakdown tiêu chí tùy chọn theo criteria của câu hỏi và
+     * trả snapshot JSON của nó, hoặc null khi vắng mặt. Mọi criterionId phải
+     * thuộc câu hỏi, mỗi điểm phải nằm trong max của tiêu chí, và tổng
+     * breakdown phải khớp chính xác điểm câu hỏi — nếu không 422
+     * {@code CRITERIA_SUM_MISMATCH}.
      */
     private String validateCriterionScores(SaveScoresRequest.QuestionScore item,
                                            Map<UUID, Map<UUID, BigDecimal>> criteriaMax) {

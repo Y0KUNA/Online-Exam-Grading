@@ -30,6 +30,7 @@ import vn.edu.examgrading.submission.repository.JdbcExamFileRepository;
 import vn.edu.examgrading.submission.repository.JdbcProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.JdbcSubmissionEventRepository;
 import vn.edu.examgrading.submission.repository.JdbcSubmissionRepository;
+import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 import vn.edu.examgrading.submission.storage.InMemoryObjectStorage;
 import vn.edu.examgrading.submission.storage.S3ObjectStorage;
 import vn.edu.examgrading.submission.storage.config.StorageProperties;
@@ -154,7 +155,8 @@ class SchedulerJobsIT {
         UUID fresh = newSubmission("UPLOADING", Instant.now().plus(1, ChronoUnit.HOURS));
         UUID uploaded = newSubmission("UPLOADED", Instant.now().minus(1, ChronoUnit.HOURS));
         UploadCleanupJob job = new UploadCleanupJob(submissionRepo, eventRepo,
-            identityClient, jdbc, Clock.systemUTC());
+            identityClient, new SubmissionAuditRepository(jdbc),
+            Clock.systemUTC());
 
         job.run();
 

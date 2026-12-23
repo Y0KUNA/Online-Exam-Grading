@@ -21,19 +21,17 @@ import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.client.IdentityClient;
 import vn.edu.examgrading.submission.client.ResultClient;
 
 /**
- * Worker consumer for VALIDATE jobs (TICKET 02, spec §8).
- * Validates PDF files: readability, page count, size vs template, calculates SHA-256.
- * Technical errors retry via the delayed retry queues
- * {@code submission.validate.retry.30s|2m|10m} (max 3 retries), then FAILED
- * with {@code VALIDATE_RETRY_EXHAUSTED}. Per T05/T06 the submission stays
- * VALIDATING after this worker finishes — the ANONYMIZE worker performs the
- * VALIDATING → ANONYMIZING transition when it picks up the job.
+ * Worker consumer cho các job VALIDATE.
+ * Kiểm tra file PDF: đọc được không, số trang, dung lượng so với template,
+ * tính SHA-256.
+ * VALIDATING sau khi worker này xong — worker ANONYMIZE mới thực hiện
+ * chuyển VALIDATING → ANONYMIZING khi nhận job.
  */
 @Component
 public class ValidationWorker {
@@ -53,7 +51,7 @@ public class ValidationWorker {
 
     private final RabbitTemplate rabbitTemplate;
     private final ObjectStorageGateway storageGateway;
-    private final SubmissionRepositoryMarker submissionRepo;
+    private final SubmissionRepository submissionRepo;
     private final ProcessingJobRepository processingJobRepo;
     private final PaperTemplateRepository templateRepo;
     private final ExamFileRepository examFileRepo;
@@ -66,7 +64,7 @@ public class ValidationWorker {
     public ValidationWorker(
             RabbitTemplate rabbitTemplate,
             ObjectStorageGateway storageGateway,
-            SubmissionRepositoryMarker submissionRepo,
+            SubmissionRepository submissionRepo,
             ProcessingJobRepository processingJobRepo,
             PaperTemplateRepository templateRepo,
             ExamFileRepository examFileRepo,
@@ -91,7 +89,7 @@ public class ValidationWorker {
     @RabbitListener(queues = "submission.validate.v1")
     @Transactional
     public void processValidateJob(ValidateJobMessage message) {
-        // §8: messages failing schema validation go straight to the DLQ, no retry.
+        // §8: message sai schema đi thẳng vào DLQ, không retry.
         if (message == null || message.schemaVersion() != ValidateJobMessage.SCHEMA_VERSION
                 || message.jobId() == null || message.submissionId() == null) {
             log.warn("Invalid validate message schema, routing to DLQ");
@@ -106,15 +104,15 @@ public class ValidationWorker {
         log.debug("RabbitMQ receive: queue=submission.validate.v1, jobId={}, submissionId={}, attempt={}",
             jobId, submissionId, message.attempt());
 
-        // §8 idempotency: keyed on jobId; skip when this job already succeeded.
+        // §8 idempotency: khóa theo jobId; bỏ qua khi job này đã thành công.
         var job = processingJobRepo.findJobById(jobId).orElse(null);
         if (job == null) {
-            log.warn("Validate job {} not visible yet; delaying once", jobId);
+            log.warn("Job validate {} chưa thấy trong DB; delay một lần", jobId);
             rabbitTemplate.convertAndSend(RETRY_QUEUES[0], message);
             return;
         }
         if (!job.submissionId().equals(submissionId) || !"VALIDATE".equals(job.step())) {
-            log.warn("Validate message jobId {} does not match its job row, routing to DLQ", jobId);
+            log.warn("Message validate jobId {} không khớp job row, chuyển DLQ", jobId);
             rabbitTemplate.convertAndSend(DLQ, message);
             return;
         }
@@ -125,73 +123,73 @@ public class ValidationWorker {
         var submission = submissionRepo.findById(submissionId)
             .orElseThrow(() -> new IllegalStateException("Submission not found: " + submissionId));
 
-        // §8 stale-message guard: fileVersion must match the current file version.
-        // Stale messages are acked without touching the job or submission (§8).
+        // §8 stale-message guard: fileVersion phải khớp version file hiện tại.
+        // Message cũ được ack mà không đụng vào job hay submission (§8).
         if (message.fileVersion() != submission.currentFileVersion()) {
-            log.info("Skipping validate for stale fileVersion {} (current {})",
+            log.info("Bỏ qua validate cho fileVersion cũ {} (hiện tại {})",
                 message.fileVersion(), submission.currentFileVersion());
             return;
         }
-        // Only UPLOADED (first delivery) or VALIDATING (retry) may be processed.
+        // Chỉ UPLOADED (lần giao đầu) hoặc VALIDATING (retry) mới được xử lý.
         if (submission.status() != SubmissionStatus.UPLOADED
                 && submission.status() != SubmissionStatus.VALIDATING) {
-            log.info("Skipping validate for submission {} in status {}", submissionId, submission.status());
+            log.info("Bỏ qua validate cho submission {} ở status {}", submissionId, submission.status());
             processingJobRepo.updateJobStatus(jobId, "SUCCEEDED", job.attempt());
             return;
         }
 
         try {
-            // Update job status to PROCESSING
+            // Cập nhật job status → PROCESSING
             processingJobRepo.updateJobStatus(jobId, "PROCESSING", job.attempt() + 1);
 
-            // T05: UPLOADED → VALIDATING on receipt (no-op on retries).
+            // T05: UPLOADED → VALIDATING khi nhận job.
             int moved = submissionRepo.transition(submissionId, SubmissionStatus.UPLOADED, SubmissionStatus.VALIDATING, 50);
             if (moved > 0) {
                 eventRepo.append(submissionId, SubmissionStatus.VALIDATING, 50);
             }
 
-            // §4.4: read the CURRENT ORIGINAL exam_file row — after a
-            // replace-file the submission's own object_key still points at the
-            // superseded version; the exam_file row carries the new key.
+            // §4.4: đọc dòng exam_file ORIGINAL hiện tại — sau replace-file,
+            // object_key của submission vẫn trỏ version cũ; dòng exam_file
+            // mới mang key mới.
             var original = examFileRepo.findCurrentOriginal(submissionId)
                 .orElseThrow(() -> new ValidationException("OBJECT_KEY_MISSING",
                     "No current ORIGINAL exam_file for submission " + submissionId));
             String objectKey = original.objectKey();
 
-            // Download PDF from MinIO
+            // Tải PDF từ MinIO
             byte[] pdfBytes = storageGateway.get(objectKey);
             log.debug("Loaded original PDF for validation: submissionId={}, bytes={}", submissionId, pdfBytes.length);
 
-            // Calculate SHA-256
+            // Tính SHA-256
             String sha256 = calculateSha256(pdfBytes);
             log.debug("Validation SHA-256 calculated: submissionId={}", submissionId);
 
-            // Update exam_file with sha256
+            // Ghi sha256 vào exam_file
             updateExamFileSha256(submissionId, sha256);
             log.debug("Original file metadata updated: submissionId={}", submissionId);
 
-            // Validate PDF with PDFBox
+            // Validate cấu trúc PDF bằng PDFBox
             int pageCount = validatePdf(pdfBytes);
             log.debug("PDF structure validated: submissionId={}, pageCount={}", submissionId, pageCount);
 
-            // Update submission with page_count
+            // Lưu page_count vào submission
             updatePageCount(submissionId, pageCount);
 
-            // Get template info and validate page size
+            // Lấy thông tin template và kiểm tra kích thước trang
             var templateInfo = templateRepo.findTemplateInfo(submission.templateId());
             if (templateInfo.isPresent() && templateInfo.get().active()) {
                 validatePageSize(pdfBytes, templateInfo.get(), message.force());
                 log.debug("PDF dimensions match template: submissionId={}, templateId={}", submissionId, submission.templateId());
             }
 
-            // Call Identity to create pseudonym (deterministic key for idempotent retries, §8/E-14)
+            // Gọi Identity tạo pseudonym (key deterministic để retry idempotent, §8/E-14)
             var pseudonymResponse = identityClient.createPseudonym(
                 submission.examId(), submissionId, submissionId + ":pseudonym");
             String pseudonym = pseudonymResponse == null ? null : pseudonymResponse.pseudonym();
             log.debug("Pseudonym created and validation passed: submissionId={}", submissionId);
 
-            // VALIDATE done: job SUCCEEDED, publish anonymize job. Submission stays
-            // VALIDATING — the ANONYMIZE worker performs T06 (VALIDATING → ANONYMIZING).
+            // Validate xong: job SUCCEEDED, publish jobcd anonymize. Submission
+            // vẫn VALIDATING — worker ANONYMIZE thực hiện T06 (VALIDATING → ANONYMIZING).
             processingJobRepo.updateJobStatus(jobId, "SUCCEEDED", job.attempt() + 1);
             publishAnonymizeJob(submission, pseudonym);
 
@@ -304,7 +302,7 @@ public class ValidationWorker {
 
     private void handleValidationError(UUID submissionId, UUID jobId, ValidationException e, int currentAttempt,
                                        ValidateJobMessage original, Submission submission) {
-        // Business validation errors are not retried
+        // Lỗi validate nghiệp vụ không retry
         processingJobRepo.updateJobError(jobId, e.getErrorCode(), e.getMessage(), null);
 
         switch (e.getErrorCode()) {
@@ -318,7 +316,7 @@ public class ValidationWorker {
                 }
                 break;
             case "TEMPLATE_SIZE_MISMATCH":
-                // T08: VALIDATING → REVIEW_REQUIRED + Review
+                // T08: VALIDATING → REVIEW_REQUIRED + tạo Review
                 int movedReview = submissionRepo.transition(submissionId, SubmissionStatus.VALIDATING, SubmissionStatus.REVIEW_REQUIRED, 0);
                 if (movedReview > 0) {
                     updateFailureCode(submissionId, e.getErrorCode());
@@ -329,28 +327,28 @@ public class ValidationWorker {
                         resultClient.createReview(submissionId, submission.examId(), e.getErrorCode(), e.getMessage(), "Template size mismatch");
                         log.debug("Review created for template mismatch: submissionId={}", submissionId);
                     } catch (Exception reviewError) {
-                        // The state transition must survive a temporarily unavailable review service.
+                        // Chuyển trạng thái phải sống sót kể cả khi review-service tạm lỗi.
                         log.error("Review creation failed after marking submission REVIEW_REQUIRED: submissionId={}",
                             submissionId, reviewError);
                     }
                 }
                 break;
             default:
-                // Unknown validation error, treat as technical error
+                // Lỗi validate không xác định → xử lý như lỗi kỹ thuật
                 handleTechnicalError(submissionId, jobId, e, currentAttempt, original, submission);
         }
     }
 
     private void handleTechnicalError(UUID submissionId, UUID jobId, Exception e, int currentAttempt,
                                       ValidateJobMessage original, Submission submission) {
-        // §8: transient errors go to the delayed retry queue; attempt > 3 → FAILED.
+        // §8: lỗi tạm thời đi vào queue retry trễ; attempt > 3 → FAILED.
         log.warn("Validate job {} technical error (attempt {}): {}", jobId, currentAttempt, e.toString(), e);
         if (currentAttempt < MAX_RETRIES) {
             int retryIndex = Math.min(currentAttempt, RETRY_DELAYS_MS.length - 1);
             Instant nextRetryAt = Instant.now(clock).plusMillis(RETRY_DELAYS_MS[retryIndex]);
 
             processingJobRepo.updateJobError(jobId, "TECHNICAL_ERROR", e.getMessage(), nextRetryAt);
-            // Persist the consumed attempt so retries actually exhaust (§8).
+            // Persist attempt đã tiêu thụ để retry thực sự cạn kiệt (§8).
             processingJobRepo.updateJobStatus(jobId, "QUEUED", currentAttempt + 1);
 
             int nextAttempt = currentAttempt + 1;
@@ -363,11 +361,11 @@ public class ValidationWorker {
                 return m;
             });
         } else {
-            // Max retries exhausted
+            // Hết số lần retry
             processingJobRepo.updateJobError(jobId, "VALIDATE_RETRY_EXHAUSTED", e.getMessage(), null);
             processingJobRepo.updateJobStatus(jobId, "FAILED", currentAttempt);
 
-            // T07: VALIDATING → FAILED
+            // T07: VALIDATING → FAILED (chỉ khi transition thực sự áp dụng)
             int moved = submissionRepo.transition(submissionId, SubmissionStatus.VALIDATING, SubmissionStatus.FAILED, 0);
             if (moved > 0) {
                 updateFailureCode(submissionId, "VALIDATE_RETRY_EXHAUSTED");
@@ -386,9 +384,9 @@ public class ValidationWorker {
     }
 
     /**
-     * Validate-job message, schema §8:
+     * Message job validate, schema §8:
      * {@code {schemaVersion:1,jobId,submissionId,examId,templateId,fileVersion,force?,attempt,correlationId}}.
-     * Never carries pseudonym (validate step) or candidateId/name.
+     * Không bao giờ chứa pseudonym (bước validate) hay candidateId/name.
      */
     public record ValidateJobMessage(
             int schemaVersion,

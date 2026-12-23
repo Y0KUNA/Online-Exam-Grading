@@ -24,7 +24,7 @@ import vn.edu.examgrading.submission.domain.Submission;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
 import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.service.AnonymizationPreviewService.Override;
 import vn.edu.examgrading.submission.service.AnonymizationPreviewService.PreviewRequest;
 import vn.edu.examgrading.submission.service.AnonymizationPreviewService.PreviewResult;
@@ -34,7 +34,7 @@ import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 @ExtendWith(MockitoExtension.class)
 class AnonymizationPreviewServiceTest {
 
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
     @Mock private ExamFileRepository examFileRepo;
     @Mock private PaperTemplateRepository templateRepo;
     @Mock private ObjectStorageGateway storage;
@@ -65,10 +65,12 @@ class AnonymizationPreviewServiceTest {
             .thenReturn(Optional.of(new ExamFileRepository.OriginalFile(
                 UUID.randomUUID(), 1, (long) pdf.length, "orig/v1.pdf")));
         lenient().when(storage.get("orig/v1.pdf")).thenReturn(pdf);
+        // New crop/cut model: mask becomes the cut region and must be a
+        // full-height strip touching a page edge (right-edge phách strip).
         lenient().when(templateRepo.findMaskRegions(templateId)).thenReturn(Optional.of(
             new PaperTemplateRepository.MaskRegions(
-                new PaperTemplateRepository.Region(0.1, 0.1, 0.5, 0.3),
-                new PaperTemplateRepository.Region(0.15, 0.15, 0.2, 0.1),
+                new PaperTemplateRepository.Region(0.75, 0.0, 0.25, 1.0),
+                new PaperTemplateRepository.Region(0.8, 0.4, 0.15, 0.1),
                 "Arial", 12.0, "center")));
     }
 
@@ -104,18 +106,19 @@ class AnonymizationPreviewServiceTest {
     }
 
     @Test
-    void overridePrintOutsideMask_422() {
-        Override bad = new Override(null,
-            new RegionBody(0.9, 0.9, 0.05, 0.05, null, null, null));
-        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-            () -> service.preview(submissionId, req("MASKED", null, bad), null));
-        assertEquals("INVALID_REGION", ex.getReason());
+    void overridePrintOutsideMask_accepted() {
+        // Crop/cut model: print region không còn ràng buộc nằm trong mask —
+        // nó chỉ là vùng hiển thị cho OUTLINE, merge vẫn hợp lệ.
+        Override ok = new Override(null,
+            new RegionBody(0.1, 0.1, 0.05, 0.05, null, null, null));
+        PreviewResult res = service.preview(submissionId, req("MASKED", null, ok), null);
+        assertEquals((byte) 0x89, res.png()[0]);
     }
 
     @Test
     void validOverride_mergesWithTemplatePrint() {
         Override ok = new Override(
-            new RegionBody(0.05, 0.05, 0.6, 0.4, null, null, null), null);
+            new RegionBody(0.7, 0.0, 0.3, 1.0, null, null, null), null);
         PreviewResult res = service.preview(submissionId, req("MASKED", null, ok), null);
         assertEquals((byte) 0x89, res.png()[0]);
     }

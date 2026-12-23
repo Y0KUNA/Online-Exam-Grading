@@ -25,7 +25,7 @@ import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.S3ObjectStorage;
 import vn.edu.examgrading.submission.storage.config.StorageProperties;
 
@@ -48,7 +48,7 @@ class AnonymizationWorkerMinioTest {
     private static final String ANONYMIZED_BUCKET = "anonymized";
 
     @Mock private RabbitTemplate rabbitTemplate;
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
     @Mock private ProcessingJobRepository processingJobRepo;
     @Mock private PaperTemplateRepository templateRepo;
     @Mock private ExamFileRepository examFileRepo;
@@ -66,9 +66,11 @@ class AnonymizationWorkerMinioTest {
     private String objectKey;
     private String anonymizedKey;
 
+    // Crop/cut model: mask becomes the cut region — must be a full-height
+    // strip touching a page edge (right-edge phách strip).
     private final PaperTemplateRepository.MaskRegions regions = new PaperTemplateRepository.MaskRegions(
-        new PaperTemplateRepository.Region(0.10, 0.10, 0.50, 0.30),
-        new PaperTemplateRepository.Region(0.15, 0.15, 0.30, 0.10),
+        new PaperTemplateRepository.Region(0.75, 0.0, 0.25, 1.0),
+        new PaperTemplateRepository.Region(0.80, 0.40, 0.15, 0.10),
         "Helvetica", 14.0, "CENTER");
 
     @BeforeEach

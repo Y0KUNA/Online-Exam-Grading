@@ -21,4 +21,16 @@ public record Submission(
         String objectKey,
         String failureCode,
         int version,
-        Instant updatedAt) { }
+        Instant updatedAt,
+        String examVariant) {
+
+    /** Pre-variant constructor kept for callers/tests that do not track mã đề. */
+    public Submission(UUID submissionId, UUID examId, UUID templateId, SubmissionStatus status,
+            int currentFileVersion, int progress, Instant uploadExpiresAt,
+            Long declaredFileSizeBytes, Long fileSizeBytes, Integer pageCount,
+            String objectKey, String failureCode, int version, Instant updatedAt) {
+        this(submissionId, examId, templateId, status, currentFileVersion, progress,
+            uploadExpiresAt, declaredFileSizeBytes, fileSizeBytes, pageCount,
+            objectKey, failureCode, version, updatedAt, null);
+    }
+}

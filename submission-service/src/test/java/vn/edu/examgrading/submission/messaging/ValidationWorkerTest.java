@@ -25,7 +25,7 @@ import vn.edu.examgrading.submission.messaging.ValidationWorker.ValidateJobMessa
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 
 import static org.mockito.ArgumentMatchers.*;
@@ -44,7 +44,7 @@ class ValidationWorkerTest {
 
     @Mock private RabbitTemplate rabbitTemplate;
     @Mock private ObjectStorageGateway storageGateway;
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
     @Mock private ProcessingJobRepository processingJobRepo;
     @Mock private PaperTemplateRepository templateRepo;
     @Mock private vn.edu.examgrading.submission.repository.ExamFileRepository examFileRepo;

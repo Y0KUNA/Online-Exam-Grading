@@ -28,11 +28,11 @@ import vn.edu.examgrading.submission.repository.PaperTemplateRepository.CutRegio
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository.Region;
 
 /**
- * Builds the ANONYMIZED PDF per spec §7. Every scanned side is rasterized to an
- * RGB bitmap. Selected edge strips are removed from each output page.
- * Pages are cropped only from the explicit layout stored on the paper template.
- * This avoids guessing a centre line: real templates can have covers, margins,
- * unequal page widths, and different layouts on the two sides of a sheet.
+ * Tạo file PDF ANONYMIZED theo spec §7. Mỗi mặt bản scan được rasterize thành
+ * ảnh bitmap RGB. Các dải biên được chọn sẽ bị cắt bỏ khỏi mỗi trang đầu ra.
+ * Trang chỉ được crop theo layout tường minh lưu trên paper template — không
+ * đoán đường giữa, vì template thật có thể có bìa, lề, chiều rộng trang không
+ * đều và layout khác nhau ở hai mặt của một tờ.
  */
 @Component
 public class PageMasker {
@@ -55,8 +55,8 @@ public class PageMasker {
         this.maxRenderPixels = maxRenderPixels;
         this.maxPagePoints = maxPagePoints;
         this.jobTimeoutSeconds = jobTimeoutSeconds;
-        // Daemon threads: a timed-out job may keep burning CPU in the background
-        // (PDFBox ignores interrupts), but must never block JVM shutdown (§7.5).
+        // Thread daemon: một job bị timeout có thể vẫn đốt CPU ở background
+        // (PDFBox bỏ qua interrupt), nhưng tuyệt đối không được chặn JVM shutdown (§7.5).
         this.executor = Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "page-masker");
             t.setDaemon(true);
@@ -70,10 +70,10 @@ public class PageMasker {
     }
 
     /**
-     * @return anonymized PDF bytes. Throws {@link MaskException} for template
-     *         region problems (business error, no retry) and
-     *         {@link LimitExceededException} for resource-limit violations —
-     *         including {@code PDF_JOB_TIMEOUT_SECONDS} expiry (§7.5).
+     * @return bytes PDF đã ẩn danh. Ném {@link MaskException} khi lỗi vùng
+     *         template (lỗi nghiệp vụ, không retry) và
+     *         {@link LimitExceededException} khi vi phạm giới hạn tài nguyên —
+     *         kể cả khi hết {@code PDF_JOB_TIMEOUT_SECONDS} (§7.5).
      */
     public byte[] anonymize(byte[] pdfBytes, MaskRegions regions, String pseudonym)
             throws MaskException, LimitExceededException {
@@ -195,9 +195,9 @@ public class PageMasker {
     }
 
     private static Region subtractEdgeRegion(Region crop, Region removal) throws MaskException {
-        // A pointer-drawn region very rarely lands at exactly 0 or 1.  Treat a
-        // one-percent gap as the page edge; otherwise a visually edge-aligned
-        // detachable strip (for example right=0.991) fails at worker time.
+        // Vùng do con trỏ vẽ rất hiếm khi chạm đúng 0 hoặc 1. Coi khoảng hở
+        // 1% là mép trang; nếu không, một dải sát mép (ví dụ right=0.991) sẽ
+        // bị lỗi ngay khi worker chạy.
         final double epsilon = 0.01;
         double cropRight = crop.x() + crop.width();
         double removalRight = removal.x() + removal.width();
@@ -221,8 +221,6 @@ public class PageMasker {
 
     private static void addImagePage(PDDocument out, BufferedImage image, int dpi) throws java.io.IOException {
         PDImageXObject xImage = LosslessFactory.createFromImage(out, image);
-        // PDFRenderer applies CropBox/rotation. Size the output from the bitmap
-        // itself so a cropped page cannot be stretched back to the spread size.
         float outputWidth = (float) (image.getWidth() * 72.0 / dpi);
         float outputHeight = (float) (image.getHeight() * 72.0 / dpi);
         PDPage page = new PDPage(new PDRectangle(outputWidth, outputHeight));
@@ -240,7 +238,6 @@ public class PageMasker {
         if (pixelsAtDpi <= maxRenderPixels) {
             return renderDpi;
         }
-        // Reduce DPI until the bitmap fits; never below minRenderDpi.
         double fitDpi = 72.0 * Math.sqrt(maxRenderPixels / (pageWidthPt * pageHeightPt));
         int dpi = (int) Math.min(renderDpi, Math.max(minRenderDpi, Math.floor(fitDpi)));
         double pixels = pageWidthPt * pageHeightPt * dpi * dpi / (72.0 * 72.0);
@@ -258,7 +255,7 @@ public class PageMasker {
         }
     }
 
-    /** Kept for the preview endpoint; uses the same cut/crop validation as the worker. */
+    /** Giữ cho preview endpoint; dùng chung validate cut/crop với worker. */
     public void validateRegionsForPreview(MaskRegions regions) throws MaskException {
         validateRegions(regions);
     }
@@ -290,7 +287,7 @@ public class PageMasker {
         }
     }
 
-    /** Business/template error — no retry, creates REVIEW_REQUIRED. */
+    /** Lỗi nghiệp vụ/template — không retry, tạo REVIEW_REQUIRED. */
     public static class MaskException extends Exception {
         private final String technicalCode;
 
@@ -304,7 +301,7 @@ public class PageMasker {
         }
     }
 
-    /** Resource-limit violation — FAILED with PDF_CORRUPT/LIMIT_EXCEEDED, no retry (§7.5). */
+    /** Vi phạm giới hạn tài nguyên — FAILED với PDF_CORRUPT/LIMIT_EXCEEDED, không retry (§7.5). */
     public static class LimitExceededException extends Exception {
         public LimitExceededException(String message) {
             super(message);

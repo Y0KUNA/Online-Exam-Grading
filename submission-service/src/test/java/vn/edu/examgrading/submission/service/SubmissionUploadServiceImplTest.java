@@ -34,8 +34,9 @@ import vn.edu.examgrading.submission.messaging.SubmissionOutbox;
 import vn.edu.examgrading.submission.repository.ExamFileRepository;
 import vn.edu.examgrading.submission.repository.PaperTemplateRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
+import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 import vn.edu.examgrading.submission.storage.InMemoryObjectStorage;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.storage.config.StorageProperties;
@@ -58,7 +59,7 @@ import static org.mockito.Mockito.*;
 class SubmissionUploadServiceImplTest {
 
     @Mock
-    private SubmissionRepositoryMarker submissionRepo;
+    private SubmissionRepository submissionRepo;
 
     @Mock
     private PaperTemplateRepository templateRepo;
@@ -122,7 +123,7 @@ class SubmissionUploadServiceImplTest {
         service = new SubmissionUploadServiceImpl(
             submissionRepo, templateRepo, eventRepo, examFileRepo, processingJobRepo,
             fileReplacementRepo, gateway, props, clock, identityClient, resultClient,
-            gradingClient, rabbitTemplate, outbox, jdbcTemplate, 10);
+            gradingClient, rabbitTemplate, outbox, new SubmissionAuditRepository(jdbcTemplate), 10);
         // Q-08: init requires the exam to be ACTIVE; default stub approves every exam.
         lenient().when(gradingClient.examStatus(any())).thenReturn(Map.of("status", "ACTIVE"));
     }
@@ -146,7 +147,7 @@ class SubmissionUploadServiceImplTest {
         assertNotNull(response.uploadExpiresAt());
 
         verify(submissionRepo).insertUploading(any(UUID.class), eq(examId),
-            eq(templateId), any(Instant.class), eq(52428800L), any(String.class));
+            eq(templateId), any(Instant.class), eq(52428800L), any(String.class), isNull());
         verify(identityClient).createBinding(eq(examId), any(UUID.class), eq(candidateId), eq(authorization));
         verify(eventRepo).append(any(UUID.class), eq(SubmissionStatus.UPLOADING), eq(0));
     }
@@ -162,7 +163,7 @@ class SubmissionUploadServiceImplTest {
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatusCode());
         assertEquals(SubmissionError.UNSUPPORTED_CONTENT_TYPE, ex.getReason());
 
-        verify(submissionRepo, never()).insertUploading(any(), any(), any(), any(), anyLong(), any());
+        verify(submissionRepo, never()).insertUploading(any(), any(), any(), any(), anyLong(), any(), any());
     }
 
     @Test
@@ -208,7 +209,7 @@ class SubmissionUploadServiceImplTest {
         when(templateRepo.existsActive(templateId)).thenReturn(true);
         doThrow(new DuplicateKeyException("duplicate key")).when(submissionRepo)
             .insertUploading(any(UUID.class), eq(examId), eq(templateId),
-                any(Instant.class), anyLong(), any(String.class));
+                any(Instant.class), anyLong(), any(String.class), any());
 
         InitSubmissionRequest request = new InitSubmissionRequest(
             candidateId, templateId, "test.pdf", 52428800L, "application/pdf");
@@ -418,8 +419,8 @@ class SubmissionUploadServiceImplTest {
         assertEquals("6A1", result.get("className"));
         assertEquals("KN5X5XUH", result.get("pseudonym"));
         assertFalse(result.containsKey("candidateId"));
-        verify(jdbcTemplate).update(contains("SUBMISSION_IDENTITY_VIEWED"),
-            any(), eq(submissionId), anyString());
+        verify(jdbcTemplate).update(contains("insert into audit_log"), any(), isNull(),
+            eq("SUBMISSION_IDENTITY_VIEWED"), eq(submissionId), anyString());
     }
 
     @Test
@@ -476,8 +477,8 @@ class SubmissionUploadServiceImplTest {
         assertEquals(submissionId.toString(), result.get("submissionId").toString());
         assertEquals("NEW12345", result.get("pseudonym"));
         verify(identityClient).updatePseudonym(submissionId, "NEW12345", "sai phách", actorId.toString());
-        verify(jdbcTemplate).update(contains("SUBMISSION_PSEUDONYM_CHANGED"),
-            any(), eq(submissionId), anyString());
+        verify(jdbcTemplate).update(contains("insert into audit_log"), any(), isNull(),
+            eq("SUBMISSION_PSEUDONYM_CHANGED"), eq(submissionId), anyString());
     }
 
     @Test
@@ -671,8 +672,8 @@ class SubmissionUploadServiceImplTest {
             keyCaptor.capture(), eq(2048L), eq("scan bị nhòe"), any(), eq(actorId));
         assertTrue(keyCaptor.getValue().endsWith("/v2.pdf"));
         // audit without object key/URL
-        verify(jdbcTemplate).update(contains("REPLACE_FILE_REQUESTED"), any(), eq(actorId),
-            eq(submission.submissionId()), contains("\"version\":2"));
+        verify(jdbcTemplate).update(contains("insert into audit_log"), any(), eq(actorId),
+            eq("REPLACE_FILE_REQUESTED"), eq(submission.submissionId()), contains("\"version\":2"));
         // no state mutation yet
         verify(submissionRepo, never()).transition(any(), any(), any(), anyInt());
     }
@@ -832,7 +833,8 @@ class SubmissionUploadServiceImplTest {
         verify(rabbitTemplate).convertAndSend(eq("submission.processing"), eq("validate"),
             argThat((ValidationWorker.ValidateJobMessage m) -> m.fileVersion() == 2));
         verify(eventRepo).append(submission.submissionId(), SubmissionStatus.UPLOADED, 0);
-        verify(jdbcTemplate).update(contains("REPLACE_FILE_COMPLETED"), any(), any(), any(), any());
+        verify(jdbcTemplate).update(contains("insert into audit_log"), any(), any(),
+            eq("REPLACE_FILE_COMPLETED"), any(), any());
     }
 
     @Test

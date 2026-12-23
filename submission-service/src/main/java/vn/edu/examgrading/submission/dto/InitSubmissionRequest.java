@@ -11,9 +11,16 @@ import java.util.UUID;
  */
 public record InitSubmissionRequest(
         UUID candidateId, UUID templateId, String fileName, long fileSizeBytes, String contentType,
-        String examName, String examTime, String subject, String candidateName) {
+        String examName, String examTime, String subject, String candidateName, String examVariant) {
     /** Compatibility constructor for API clients that do not yet send display metadata. */
     public InitSubmissionRequest(UUID candidateId, UUID templateId, String fileName, long fileSizeBytes, String contentType) {
-        this(candidateId, templateId, fileName, fileSizeBytes, contentType, null, null, null, null);
+        this(candidateId, templateId, fileName, fileSizeBytes, contentType, null, null, null, null, null);
+    }
+
+    /** Compatibility constructor without examVariant (mã đề thi). */
+    public InitSubmissionRequest(UUID candidateId, UUID templateId, String fileName, long fileSizeBytes,
+            String contentType, String examName, String examTime, String subject, String candidateName) {
+        this(candidateId, templateId, fileName, fileSizeBytes, contentType,
+            examName, examTime, subject, candidateName, null);
     }
 }

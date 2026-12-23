@@ -15,11 +15,11 @@ import vn.edu.examgrading.resultreview.client.PurgeClient;
 import vn.edu.examgrading.resultreview.controller.InternalReviewController;
 
 /**
- * §12 safety-net sweep: every 15 minutes re-evaluates §9.1 for submissions
- * stuck in {@code GRADING} untouched for {@code app.reconcile.stale-minutes}
- * (default 15). Covers lost outbox events — re-evaluation is idempotent by
- * nature (unclosed-review guard, unique review index, status replay).
- * Counts state-changing outcomes in {@code reconcile_fixed_total}.
+ * §12 safety-net sweep: mỗi 15 phút đánh giá lại §9.1 cho các submission kẹt
+ * ở {@code GRADING} không động tĩnh quá {@code app.reconcile.stale-minutes}
+ * (mặc định 15). Chữa các outbox event bị mất — đánh giá lại vốn idempotent
+ * (guard review chưa đóng, unique index review, status replay).
+ * Đếm kết quả đổi trạng thái vào {@code reconcile_fixed_total}.
  */
 @Component
 public class ReconcileGradingJob {
@@ -64,8 +64,8 @@ public class ReconcileGradingJob {
                         continue;
                     }
                     try {
-                        // null key → always re-evaluates (no stored response);
-                        // the evaluation itself is idempotent.
+                        // key null → luôn đánh giá lại (không stored response);
+                        // bản thân đánh giá là idempotent.
                         Map<String, Object> res = reviews.attemptConfirmed(submissionId, Map.of(), null);
                         String result = String.valueOf(res.get("result"));
                         if ("COMPLETED".equals(result) || "REVIEW_REQUIRED".equals(result) || "T26".equals(result)) {

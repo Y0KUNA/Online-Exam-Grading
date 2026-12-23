@@ -17,7 +17,7 @@ import vn.edu.examgrading.submission.messaging.AnonymizeJobMessage;
 import vn.edu.examgrading.submission.messaging.ValidationWorker.ValidateJobMessage;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository;
 import vn.edu.examgrading.submission.repository.ProcessingJobRepository.StaleJob;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 
 
 @Component
@@ -28,7 +28,7 @@ public class ProcessingJobReconciler {
     private static final int SWEEP_LIMIT = 200;
 
     private final ProcessingJobRepository processingJobRepo;
-    private final SubmissionRepositoryMarker submissionRepo;
+    private final SubmissionRepository submissionRepo;
     private final IdentityClient identityClient;
     private final RabbitTemplate rabbitTemplate;
     private final Clock clock;
@@ -36,7 +36,7 @@ public class ProcessingJobReconciler {
 
     public ProcessingJobReconciler(
             ProcessingJobRepository processingJobRepo,
-            SubmissionRepositoryMarker submissionRepo,
+            SubmissionRepository submissionRepo,
             IdentityClient identityClient,
             RabbitTemplate rabbitTemplate,
             Clock clock,

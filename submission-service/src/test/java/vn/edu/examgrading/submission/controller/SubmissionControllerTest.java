@@ -14,7 +14,7 @@ import vn.edu.examgrading.submission.dto.InitSubmissionRequest;
 import vn.edu.examgrading.submission.dto.InitSubmissionResponse;
 import vn.edu.examgrading.submission.dto.SubmissionPageResponse;
 import vn.edu.examgrading.submission.dto.UpdatePseudonymRequest;
-import vn.edu.examgrading.submission.service.SubmissionServiceMarker;
+import vn.edu.examgrading.submission.service.SubmissionService;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -30,7 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SubmissionControllerTest {
 
     @Mock
-    private SubmissionServiceMarker service;
+    private SubmissionService service;
 
     private MockMvc mvc() {
         return MockMvcBuilders.standaloneSetup(new SubmissionController(service)).build();

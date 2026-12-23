@@ -18,8 +18,8 @@ import vn.edu.examgrading.identity.repository.SubmissionBindingRepository;
 import vn.edu.examgrading.common.security.HmacSigner;
 
 /**
- * Internal endpoints for pseudonym management (TICKET 02).
- * Only accessible by other services via internal network, not through Gateway.
+ * Endpoint nội bộ quản lý pseudonym (TICKET 02).
+ * Chỉ các service khác gọi qua mạng nội bộ, không đi qua Gateway.
  */
 @RestController
 @RequestMapping("/internal/v1")
@@ -31,9 +31,9 @@ public class PseudonymController {
     private static final int MAX_GENERATION_ATTEMPTS = 5;
     private static final Set<String> ALL_SERVICE_CALLERS =
         Set.of("submission-service", "exam-grading-service", "result-review-service");
-    /** §9.4: only Result/Review orchestrates retention purge. */
+    /** §9.4: chỉ Result/Review điều phối purge retention. */
     private static final Set<String> PURGE_CALLERS = Set.of("result-review-service");
-    /** Candidate PII is released to the result export only after the Office request reaches Result/Review. */
+    /** PII của thí sinh chỉ được trả về export kết quả sau khi Văn phòng gửi yêu cầu tới Result/Review. */
     private static final Set<String> RESULT_EXPORT_CALLERS = Set.of("result-review-service");
 
     private final JdbcTemplate jdbcTemplate;
@@ -49,9 +49,9 @@ public class PseudonymController {
     }
 
     /**
-     * Create pseudonym for submission (called by Submission service VALIDATE worker).
+     * Tạo pseudonym cho submission (do worker VALIDATE của Submission service gọi).
      * Request: {examId, submissionId, idempotencyKey}
-     * Identity looks up candidate from binding (E-14).
+     * Identity tra candidate từ binding (E-14).
      */
     @PostMapping("/pseudonyms")
     public ResponseEntity<PseudonymResponse> createPseudonym(@RequestBody PseudonymRequest request,
@@ -60,17 +60,17 @@ public class PseudonymController {
             @RequestHeader("X-Service-Timestamp") Instant timestamp,
             @RequestHeader("X-Service-Signature") String signature) {
         verifyServiceSignature(caller, requestId, timestamp, signature, ALL_SERVICE_CALLERS);
-        // Check idempotency - return existing if same key
+        // Kiểm tra idempotency — trả bản ghi cũ nếu trùng key
         var existing = findByIdempotencyKey(request.idempotencyKey());
         if (existing.isPresent()) {
             return ResponseEntity.ok(existing.get());
         }
 
-        // Get candidate from binding
+        // Lấy candidate từ binding
         UUID candidateId = bindingRepository.getCandidateId(request.submissionId())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "BINDING_NOT_FOUND"));
 
-        // Generate unique pseudonym
+        // Sinh pseudonym unique
         String pseudonym = generateUniquePseudonym(request.examId());
 
         // Insert pseudonym
@@ -84,7 +84,7 @@ public class PseudonymController {
                 pseudonymId, request.examId(), request.submissionId(), candidateId, pseudonym, request.idempotencyKey()
             );
         } catch (DuplicateKeyException e) {
-            // Race condition or duplicate value - retry with new pseudonym
+            // Race condition hoặc trùng value — retry với pseudonym mới
             throw new ResponseStatusException(HttpStatus.CONFLICT, "PSEUDONYM_GENERATION_FAILED");
         }
 
@@ -94,7 +94,7 @@ public class PseudonymController {
     }
 
     /**
-     * Lookup pseudonyms by submission IDs (batch).
+     * Tra cứu pseudonym theo danh sách submission ID (batch).
      * Request: {submissionIds: [uuid]}
      * Response: {items: [{submissionId, pseudonym}]}
      */
@@ -148,11 +148,11 @@ public class PseudonymController {
     }
 
     /**
-     * Retention purge (TICKET 04, task 3; spec §9.4, FR-025).
-     * Deletes the pseudonym and the submission_binding row for the submission —
-     * the binding is the candidate↔submission mapping and counts as detailed
-     * data. Idempotent: replay after deletion still returns 200 DONE.
-     * Caller allowlist: result-review-service only (it orchestrates purge).
+     * Purge theo retention (TICKET 04, task 3; spec §9.4, FR-025).
+     * Xóa pseudonym và dòng submission_binding của submission — binding là
+     * mapping candidate↔submission và tính là dữ liệu chi tiết. Idempotent:
+     * replay sau khi xóa vẫn trả 200 DONE.
+     * Caller allowlist: chỉ result-review-service (nó điều phối purge).
      */
     @DeleteMapping("/identity/submissions/{submissionId}/pseudonym")
     @Transactional
@@ -172,10 +172,10 @@ public class PseudonymController {
     }
 
     /**
-     * Resolve submission → candidate identity + pseudonym (spec 05:
-     * {@code GET /internal/v1/submissions/{id}/identity}). Used by Submission
-     * Service to serve the EXAM_OFFICE-only public {@code /identity} endpoint
-     * (FR-019 ghép phách). Returns 404 when the submission has no ACTIVE binding.
+     * Resolve submission → định danh candidate + pseudonym (spec 05:
+     * {@code GET /internal/v1/submissions/{id}/identity}). Submission Service
+     * dùng để phục vụ endpoint public {@code /identity} chỉ cho EXAM_OFFICE
+     * (FR-019 ghép phách). Trả 404 khi submission không có binding ACTIVE.
      */
     @GetMapping("/submissions/{submissionId}/identity")
     public ResponseEntity<SubmissionIdentityResponse> submissionIdentity(@PathVariable UUID submissionId,
@@ -204,9 +204,9 @@ public class PseudonymController {
     }
 
     /**
-     * Returns the roster and its active submission binding for an Office result
-     * export. This is deliberately service-to-service; it is never routed via
-     * the Gateway and must carry a short-lived HMAC signature.
+     * Trả về danh sách và binding submission đang active cho export kết quả
+     * của Văn phòng. Cố ý là service-to-service; không route qua Gateway và
+     * phải kèm chữ ký HMAC ngắn hạn.
      */
     @GetMapping("/exams/{examId}/export-candidates")
     public Map<String, Object> exportCandidates(@PathVariable UUID examId,
@@ -218,6 +218,7 @@ public class PseudonymController {
         return Map.of("items", jdbcTemplate.queryForList("""
             select c.candidate_id as "candidateId", c.candidate_number as "candidateNumber",
                    c.full_name as "fullName", c.class_name as "className",
+                   c.exam_variant as "examVariant",
                    b.submission_id as "submissionId"
             from candidate c
             left join submission_binding b on b.candidate_id=c.candidate_id
@@ -228,10 +229,10 @@ public class PseudonymController {
     }
 
     /**
-     * Manual phách edit (spec 10 §4.1 {@code PUT /api/v1/submissions/{id}/pseudonym},
-     * D-10): updates the current pseudonym value and appends a PseudonymHistory row.
-     * Submission uniqueness is enforced by UNIQUE(exam_id, value) → 409 on clash.
-     * Idempotent: setting the same value returns 200 without a new history row.
+     * Sửa phách thủ công (spec 10 §4.1 {@code PUT /api/v1/submissions/{id}/pseudonym},
+     * D-10): cập nhật value pseudonym hiện tại và ghi thêm dòng PseudonymHistory.
+     * Tính unique theo submission được enforce bởi UNIQUE(exam_id, value) → 409
+     * khi trùng. Idempotent: set cùng value trả 200 không tạo history mới.
      */
     @PutMapping("/submissions/{submissionId}/pseudonym")
     @Transactional
@@ -309,7 +310,7 @@ public class PseudonymController {
             }
             String candidate = sb.toString();
 
-            // Check uniqueness
+            // Kiểm tra unique
             if (!pseudonymExists(examId, candidate)) {
                 return candidate;
             }

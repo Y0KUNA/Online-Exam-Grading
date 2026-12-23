@@ -41,7 +41,7 @@ public class CandidateController {
     @GetMapping
     public Map<String, Object> list(@PathVariable UUID examId, @RequestParam(required = false) String query) {
         String q = query == null ? "%" : "%" + query.trim() + "%";
-        return Map.of("items", jdbc.queryForList("select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\" from candidate where exam_id=? and (candidate_number ilike ? or full_name ilike ?) order by candidate_number", examId, q, q));
+        return Map.of("items", jdbc.queryForList("select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\",exam_variant as \"examVariant\" from candidate where exam_id=? and (candidate_number ilike ? or full_name ilike ?) order by candidate_number", examId, q, q));
     }
 
     // ---------- G4: single-candidate CRUD (spec §endpoint table) ----------
@@ -53,10 +53,11 @@ public class CandidateController {
         String number = required(text(body, "candidateNumber"), "candidateNumber");
         String fullName = required(text(body, "fullName"), "fullName");
         String className = optional(text(body, "className"));
+        String examVariant = optional(text(body, "examVariant"));
         UUID candidateId = UUID.randomUUID();
         try {
-            jdbc.update("insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name) values(?,?,?,?,?)",
-                candidateId, examId, number, fullName, className);
+            jdbc.update("insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name,exam_variant) values(?,?,?,?,?,?)",
+                candidateId, examId, number, fullName, className, examVariant);
         } catch (DataIntegrityViolationException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "DUPLICATE_CANDIDATE_NUMBER");
         }
@@ -77,9 +78,12 @@ public class CandidateController {
         String className = body.containsKey("className")
             ? optional(text(body, "className"))
             : (String) current.get("className");
+        String examVariant = body.containsKey("examVariant")
+            ? optional(text(body, "examVariant"))
+            : (String) current.get("examVariant");
         try {
-            jdbc.update("update candidate set candidate_number=?,full_name=?,class_name=? where candidate_id=? and exam_id=?",
-                number, fullName, className, candidateId, examId);
+            jdbc.update("update candidate set candidate_number=?,full_name=?,class_name=?,exam_variant=? where candidate_id=? and exam_id=?",
+                number, fullName, className, examVariant, candidateId, examId);
         } catch (DataIntegrityViolationException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "DUPLICATE_CANDIDATE_NUMBER");
         }
@@ -102,7 +106,7 @@ public class CandidateController {
 
     private Map<String, Object> findCandidate(UUID examId, UUID candidateId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-            "select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\" from candidate where candidate_id=? and exam_id=?",
+            "select candidate_id as \"candidateId\",candidate_number as \"candidateNumber\",full_name as \"fullName\",class_name as \"className\",exam_variant as \"examVariant\" from candidate where candidate_id=? and exam_id=?",
             candidateId, examId);
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CANDIDATE_NOT_FOUND");
         return rows.getFirst();
@@ -141,7 +145,8 @@ public class CandidateController {
                 String number = required(value(record.values(), columns, "candidateNumber"), "candidateNumber");
                 String fullName = required(value(record.values(), columns, "fullName"), "fullName");
                 String className = value(record.values(), columns, "className");
-                jdbc.update("insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name) values(?,?,?,?,?)", UUID.randomUUID(), examId, number, fullName, className == null || className.isBlank() ? null : className.trim());
+                String examVariant = value(record.values(), columns, "examVariant");
+                jdbc.update("insert into candidate(candidate_id,exam_id,candidate_number,full_name,class_name,exam_variant) values(?,?,?,?,?,?)", UUID.randomUUID(), examId, number, fullName, className == null || className.isBlank() ? null : className.trim(), examVariant == null || examVariant.isBlank() ? null : examVariant.trim());
                 inserted++;
             } catch (DataIntegrityViolationException exception) {
                 errors.add(error(record.line(), "DUPLICATE_CANDIDATE_NUMBER", "candidateNumber already exists in this exam"));
@@ -163,6 +168,7 @@ public class CandidateController {
             if (header.equals("candidatenumber")) columns.put("candidateNumber", index);
             if (header.equals("fullname")) columns.put("fullName", index);
             if (header.equals("classname")) columns.put("className", index);
+            if (header.equals("examvariant") || header.equals("made") || header.equals("examcode")) columns.put("examVariant", index);
         }
         return columns;
     }

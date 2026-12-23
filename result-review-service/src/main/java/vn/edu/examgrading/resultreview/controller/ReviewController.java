@@ -22,7 +22,7 @@ import vn.edu.examgrading.resultreview.client.PurgeClient;
 import vn.edu.examgrading.resultreview.repository.CouncilDecisionRepository;
 import vn.edu.examgrading.resultreview.repository.ReviewRepository;
 
-/** Council/office review projections. Candidate identity is never selected here. */
+/** Projection review cho hội đồng/văn phòng. Không bao giờ select định danh thí sinh ở đây. */
 @RestController
 @RequestMapping("/api/v1")
 public class ReviewController {
@@ -37,7 +37,7 @@ public class ReviewController {
     private final int remarkWindowDays;
     private final boolean remarkAllowAfterFinalized;
 
-    /** Compatibility constructor for focused tests (no remark window config). */
+    /** Constructor tương thích cho test tập trung (không cấu hình remark window). */
     public ReviewController(JdbcTemplate jdbc, PurgeClient submissionClient, ExamGradingClient examGrading) {
         this(jdbc, submissionClient, examGrading, null, 0, true);
     }
@@ -55,8 +55,8 @@ public class ReviewController {
         this.remarkAllowAfterFinalized = remarkAllowAfterFinalized;
     }
     /**
-     * §4.1/D-06: filter by examId/status/reasonType, cursor pagination
-     * (limit default 50, max 200), unclosed reviews first.
+     * §4.1/D-06: lọc theo examId/status/reasonType, phân trang cursor
+     * (limit mặc định 50, tối đa 200), review chưa đóng lên trước.
      */
     @GetMapping("/reviews") @SuppressWarnings("null") public Map<String,Object> list(
             @RequestParam(required=false) UUID examId,
@@ -79,8 +79,8 @@ public class ReviewController {
             int grp = Integer.parseInt(c[0]);
             Timestamp openedAt = Timestamp.from(java.time.Instant.parse(c[1]));
             UUID reviewIdCursor = UUID.fromString(c[2]);
-            // Ordering is (grp ASC, opened_at DESC, review_id DESC): rows after
-            // the cursor are a later grp, or same grp with older opened_at/id.
+            // Thứ tự là (grp ASC, opened_at DESC, review_id DESC): các dòng sau
+            // cursor là grp muộn hơn, hoặc cùng grp với opened_at/id cũ hơn.
             sql.append(" and (").append(UNCLOSED_FIRST).append(" > ? or (")
                .append(UNCLOSED_FIRST).append(" = ? and (opened_at, review_id) < (?, ?)))");
             args.add(grp);
@@ -100,10 +100,9 @@ public class ReviewController {
             nextCursor = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 (grp + "|" + ((java.sql.Timestamp) last.get("openedAt")).toInstant() + "|" + last.get("reviewId")).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
-        // A GRADER_FLAG that arrives after an open review is stored as a
-        // review_note, not as a second review. Include those notes in the list
-        // projection too: callers that render the work queue must not make the
-        // later grader reports disappear.
+        // GRADER_FLAG đến sau khi đã có review mở được lưu thành review_note,
+        // không phải review thứ hai. Đưa các note này vào list projection:
+        // caller render work queue không được làm mất các báo cáo sau đó.
         for (Map<String, Object> row : rows) {
             row.put("notes", notesForReview((UUID) row.get("reviewId")));
         }
@@ -126,10 +125,11 @@ public class ReviewController {
     }
 
     /**
-     * §4.1 review detail: full review fields, council notes, grading attempts
-     * (GK/CL labels, graderId, totals, question scores) from the grading
-     * snapshot, allowedDecisions per §3.2, and a presigned ANONYMIZED file URL
-     * (null when not ready/absent). Never exposes ORIGINAL or candidate identity.
+     * §4.1 chi tiết review: đầy đủ field review, ghi chú hội đồng, grading
+     * attempts (nhãn GK/CL, graderId, tổng điểm, điểm từng câu) từ grading
+     * snapshot, allowedDecisions theo §3.2, và URL presigned file ANONYMIZED
+     * (null khi chưa sẵn sàng/vắng mặt). Không bao giờ lộ ORIGINAL hay định
+     * danh thí sinh.
      */
     @GetMapping("/reviews/{reviewId}") public Map<String,Object> detail(@PathVariable UUID reviewId) {
         Map<String,Object> review;
@@ -158,7 +158,7 @@ public class ReviewController {
         return review;
     }
 
-    /** Notes are the merged reports from subsequent graders (D-21/E-16). */
+    /** Note là các báo cáo gộp từ giám khảo sau đó (D-21/E-16). */
     private List<Map<String, Object>> notesForReview(UUID reviewId) {
         return jdbc.queryForList("""
             select author_id as "authorId", author_label as "authorLabel", text,
@@ -167,7 +167,7 @@ public class ReviewController {
             """, reviewId);
     }
 
-    /** Attempts GK/CL from the grading snapshot; degrades to [] when unavailable. */
+    /** Attempts GK/CL từ grading snapshot; trả [] khi không lấy được. */
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> gradingAttempts(UUID submissionId) {
         try {
@@ -178,7 +178,7 @@ public class ReviewController {
         }
     }
 
-    /** §3.2 rule 4: post-regrade reviews only accept SET_FINAL_SCORE. */
+    /** §3.2 rule 4: review sau regrade chỉ chấp nhận SET_FINAL_SCORE. */
     private static List<String> allowedFor(Map<String, Object> review) {
         if (!"OPEN".equals(review.get("status"))) return List.of();
         if (review.get("regradeAttemptId") != null) return List.of("SET_FINAL_SCORE");
@@ -196,11 +196,11 @@ public class ReviewController {
         }
     }
     /**
-     * Council decision (§3.2 matrix). Dismiss-type decisions resolve the review
-     * directly; authorized types leave it ACTION_AUTHORIZED for the office to
-     * execute. DISMISS on ANONYMIZATION/MASK_INSUFFICIENT also runs T28 —
-     * the submission returns to READY_FOR_GRADING before the review closes so
-     * a mid-flight failure leaves the review OPEN for a safe retry.
+     * Quyết định của hội đồng (ma trận §3.2). Quyết định loại dismiss đóng
+     * review ngay; loại authorized để ACTION_AUTHORIZED cho văn phòng thực
+     * thi. DISMISS trên ANONYMIZATION/MASK_INSUFFICIENT cũng chạy T28 —
+     * submission quay về READY_FOR_GRADING trước khi review đóng để lỗi giữa
+     * chừng vẫn để review OPEN cho retry an toàn.
      */
     @PostMapping("/reviews/{reviewId}/decision")
     @Transactional
@@ -220,9 +220,9 @@ public class ReviewController {
             org.springframework.http.HttpStatus.CONFLICT, "REVIEW_ALREADY_DECIDED");
         String reasonType = String.valueOf(review.get("reason_type"));
         String techCode = review.get("technical_code") == null ? "" : String.valueOf(review.get("technical_code"));
-        // §3.2 rule 4: after the regrade attempt is confirmed (T26) only
-        // SET_FINAL_SCORE remains — the base matrix does not list it for
-        // GRADER_FLAG, so it is handled before the matrix check (T16).
+        // §3.2 rule 4: sau khi regrade attempt được CONFIRMED (T26) chỉ còn
+        // SET_FINAL_SCORE — ma trận gốc không liệt kê nó cho GRADER_FLAG nên
+        // xử lý trước bước check ma trận (T16).
         if (review.get("regrade_attempt_id") != null) {
             if (!"SET_FINAL_SCORE".equals(type)) {
                 throw new org.springframework.web.server.ResponseStatusException(
@@ -235,17 +235,17 @@ public class ReviewController {
         BigDecimal score=body.get("finalScore")==null?null:new BigDecimal(body.get("finalScore").toString());
         if ("SET_FINAL_SCORE".equals(type) && (score==null || score.signum()<0)) throw new IllegalArgumentException("finalScore is required and must be non-negative");
         UUID submissionId = (UUID) review.get("submission_id");
-        // Recover an old Office "restore job" click before the decision changes
-        // the review. In the usual REVIEW_REQUIRED state this is a no-op.
+        // Chạy lại thao tác "restore job" cũ của Văn phòng trước khi quyết
+        // định đổi review. Ở trạng thái REVIEW_REQUIRED thường đây là no-op.
         try {
             submissionClient.restoreReviewHold(submissionId);
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_HOLD_RESTORE_FAILED");
         }
         boolean dismiss = "DISMISS".equals(type);
-        // T28 first: move the submission back to READY_FOR_GRADING (idempotent).
-        // Only after that succeeds do we close the review — a failure here
-        // leaves the review OPEN so the council can retry the decision.
+        // T28 trước: đưa submission về READY_FOR_GRADING (idempotent).
+        // Chỉ sau khi thành công mới đóng review — lỗi ở đây để review OPEN
+        // cho hội đồng retry quyết định.
         if (dismiss && "ANONYMIZATION".equals(reasonType) && "MASK_INSUFFICIENT".equals(techCode)) {
             submissionClient.resumeGrading((UUID) review.get("submission_id"));
         }
@@ -306,8 +306,8 @@ public class ReviewController {
             outcome = statusEvent(outcome, submissionId, "COMPLETED", "REVIEW_REQUIRED",
                 100, "REVIEW_RESOLVED", "review-resolved:" + reviewId);
         }
-        // A dismissed grader report releases the original assignment so the
-        // interrupted grading work can continue.
+        // Báo cáo grader bị bác thì trả lại assignment gốc để công việc chấm
+        // bị gián đoạn có thể tiếp tục.
         if (dismiss && "GRADER_FLAG".equals(reasonType)) {
             outcome = statusEvent(outcome, submissionId, "GRADING", "REVIEW_REQUIRED",
                 100, "REVIEW_DISMISSED", "grader-flag-dismissed:" + reviewId);
@@ -318,7 +318,7 @@ public class ReviewController {
         return ResponseEntity.ok(outcome);
     }
 
-    /** §3.2 decision matrix. */
+    /** Ma trận quyết định  */
     private static java.util.Set<String> allowedDecisions(String reasonType, String techCode) {
         if ("ANONYMIZATION".equals(reasonType)) {
             return switch (techCode) {
@@ -336,12 +336,11 @@ public class ReviewController {
         };
     }
     /**
-     * §9.5/D-12 phúc khảo: EXAM_OFFICE opens a REMARK review on a COMPLETED or
-     * FINALIZED submission. FINALIZED additionally requires the §9.5 window —
-     * current FinalResult still purgeable and, when {@code app.remark.window-days}
-     * &gt; 0, within N days of the first finalize — and sets {@code retention_hold}
-     * in the same transaction. Hold + Review + outbox status event commit
-     * atomically (T21/T22); the submission moves to REVIEW_REQUIRED.
+     * Phúc khảo: EXAM_OFFICE mở review REMARK trên submission
+     * COMPLETED hoặc FINALIZED. FINALIZED còn yêu cầu cửa sổ §9.5 — FinalResult
+     * hiện tại còn purge được và, khi {@code app.remark.window-days} &gt; 0,
+     * trong vòng N ngày kể từ lần finalize đầu — đồng thời set
+     * {@code retention_hold} trong cùng transaction.Submission chuyển REVIEW_REQUIRED.
      */
     @PostMapping("/submissions/{submissionId}/remark")
     @Transactional
@@ -398,8 +397,8 @@ public class ReviewController {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "REMARK_WINDOW_CLOSED");
                 }
             }
-            // §9.5.2: one conditional update — 0 rows means the scheduler won the race.
-            // retention_hold_at marks when the hold started (§9.3 metric).
+            // §9.5.2: một update có điều kiện — 0 dòng nghĩa là scheduler đã thắng race.
+            // retention_hold_at đánh dấu thời điểm bắt đầu hold (metric §9.3).
             int held = jdbc.update("""
                 update final_result set retention_hold=true, retention_hold_at=now()
                 where result_id=? and is_current and purge_status='PENDING'
@@ -427,13 +426,13 @@ public class ReviewController {
     }
 
     /**
-     * §9.5.5/T23: EXAM_OFFICE withdraws a phúc khảo. Only a REMARK review that
-     * has not been closed by {@code SET_FINAL_SCORE} (status OPEN or
-     * ACTION_AUTHORIZED — REGRADE may already be authorized) can be withdrawn.
-     * Closes the review {@code RESOLVED(WITHDRAWN)}, releases
-     * {@code retention_hold} when returning to FINALIZED, cancels the review's
-     * unconfirmed regrade work in exam-grading, and returns the submission to
-     * {@code previous_status} via the §12 outbox — all idempotent on replay.
+     * §9.5.5/T23: EXAM_OFFICE rút lại một phúc khảo. Chỉ review REMARK chưa bị
+     * đóng bởi {@code SET_FINAL_SCORE} (status OPEN hoặc ACTION_AUTHORIZED —
+     * REGRADE có thể đã authorized) mới rút được. Đóng review
+     * {@code RESOLVED(WITHDRAWN)}, gỡ {@code retention_hold} khi quay về
+     * FINALIZED, hủy phần regrade chưa CONFIRMED của review trong
+     * exam-grading, và trả submission về {@code previous_status} qua outbox
+     * §12 — tất cả idempotent khi replay.
      */
     @PostMapping("/reviews/{reviewId}/withdraw")
     @Transactional
@@ -461,8 +460,8 @@ public class ReviewController {
         }
         UUID submissionId = (UUID) review.get("submission_id");
 
-        // Current submission status doubles as expectedStatus for the T23 event
-        // (REVIEW_REQUIRED, or GRADING while a regrade attempt is in flight).
+        // Status submission hiện tại kiêm luôn expectedStatus cho event T23
+        // (REVIEW_REQUIRED, hoặc GRADING khi regrade attempt đang chạy).
         Map<String, Object> submission;
         try {
             submission = submissionClient.submissionDetail(submissionId);
@@ -471,8 +470,8 @@ public class ReviewController {
         }
         String currentStatus = String.valueOf(submission.get("status"));
 
-        // T23: cancel unconfirmed regrade assignments/attempts first — the call
-        // is idempotent, so a retry after a local failure is safe.
+        // T23: hủy assignment/attempt regrade chưa CONFIRMED trước — call
+        // idempotent nên retry sau lỗi local là an toàn.
         try {
             examGrading.discardRegrade(reviewId);
         } catch (Exception e) {
@@ -488,8 +487,8 @@ public class ReviewController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_ALREADY_DECIDED");
         }
 
-        // T23/D-15: returning to FINALIZED keeps finalized_at/retention_deadline
-        // untouched — only the remark hold is released so the scheduler resumes.
+        // T23/D-15: quay về FINALIZED giữ nguyên finalized_at/retention_deadline
+        // — chỉ gỡ remark hold để scheduler chạy tiếp.
         if ("FINALIZED".equals(previousStatus)) {
             jdbc.update("""
                 update final_result set retention_hold=false, retention_hold_at=null
@@ -505,14 +504,14 @@ public class ReviewController {
     }
 
     /**
-     * §9.2/T20 finalize saga (EO, {@code {confirm:true}}). Computes the final
-     * score source (latest council SET_FINAL_SCORE → cross mean → single
-     * grader), snapshots identity + exam core into {@code final_result}, then
-     * enqueues the T20 status event — FinalResult and the outbox row commit in
-     * one transaction so a mid-saga failure is safely retryable by
-     * {@code submissionId+version}. Re-finalize after a remark supersedes the
-     * current version in the same transaction (D-15: retention_deadline is
-     * copied from v1, never recomputed).
+     * §9.2/T20 saga chốt điểm (EO, {@code {confirm:true}}). Tính nguồn điểm
+     * cuối (SET_FINAL_SCORE mới nhất của hội đồng → trung bình chấm chéo →
+     * giám khảo đơn), snapshot identity + exam core vào {@code final_result},
+     * rồi enqueue event status T20 — FinalResult và dòng outbox commit trong
+     * một transaction nên lỗi giữa saga retry an toàn theo
+     * {@code submissionId+version}. Re-finalize sau phúc khảo supersede version
+     * hiện tại trong cùng transaction (D-15: retention_deadline copy từ v1,
+     * không tính lại).
      */
     @PostMapping("/submissions/{submissionId}/finalize")
     @Transactional
@@ -532,8 +531,8 @@ public class ReviewController {
         String status = String.valueOf(submission.get("status"));
         UUID examId = asUuid(submission.get("examId"));
 
-        // E-10 idempotent replay: already FINALIZED with a current result and
-        // no new remark cycle → return the existing snapshot, no new version.
+        // E-10 idempotent replay: đã FINALIZED có kết quả hiện tại và không
+        // có chu kỳ phúc khảo mới → trả snapshot hiện có, không tạo version.
         if ("FINALIZED".equals(status)) {
             var existing = currentResult(submissionId);
             if (!existing.isEmpty()) {
@@ -552,7 +551,7 @@ public class ReviewController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "OPEN_REVIEW");
         }
 
-        // §9.1/§9.2: enough CONFIRMED non-regrade attempts before finalizing.
+        // §9.1/§9.2: phải đủ attempt CONFIRMED không phải regrade trước khi chốt.
         Map<String, Object> snapshot;
         try {
             snapshot = examGrading.gradingSnapshot(submissionId);
@@ -570,8 +569,8 @@ public class ReviewController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "INSUFFICIENT_GRADING");
         }
 
-        // Score source: latest council SET_FINAL_SCORE wins (§9.2); its
-        // decision_source is REMARK when it came from a REMARK review.
+        // Nguồn điểm: SET_FINAL_SCORE mới nhất của hội đồng thắng (§9.2);
+        // decision_source là REMARK khi đến từ review REMARK.
         ScoreDecision decision = councilScore(submissionId);
         BigDecimal score;
         String decisionSource;
@@ -592,7 +591,7 @@ public class ReviewController {
             decisionSource = "SINGLE_GRADER";
         }
 
-        // §9.1 rule 5 / spec 05: council score must stay inside [0, scale].
+        // §9.1 rule 5 / spec 05: điểm hội đồng phải nằm trong [0, scale].
         BigDecimal scale;
         try {
             scale = new BigDecimal(String.valueOf(examGrading.examScale(examId).get("scale")));
@@ -603,8 +602,8 @@ public class ReviewController {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_OUT_OF_RANGE");
         }
 
-        // Identity + exam-core snapshots (FR-020/025): stored on the result row
-        // so export/results survive the detail purge.
+        // Snapshot identity + exam core (FR-020/025): lưu trên dòng result để
+        // export/kết quả sống sót sau khi purge dữ liệu chi tiết.
         Map<String, Object> identity;
         Map<String, Object> examCore;
         try {
@@ -621,7 +620,7 @@ public class ReviewController {
         UUID resultId;
         java.time.Instant retentionDeadline;
         if (previous.isEmpty()) {
-            // First FINALIZED: v1 owns finalized_at + retention_deadline (D-15).
+            // FINALIZED lần đầu: v1 sở hữu finalized_at + retention_deadline (D-15).
             resultId = UUID.randomUUID();
             retentionDeadline = finalizedAt.plus(java.time.Duration.ofDays(365));
             jdbc.update("""
@@ -635,8 +634,8 @@ public class ReviewController {
                 identity.get("fullName"), identity.get("className"),
                 examCore.get("name"), examCore.get("subject"));
         } else {
-            // Re-finalize after remark: supersede + insert v(n+1) in this tx.
-            // retention_deadline copies the original v1 deadline — never recomputed.
+            // Re-finalize sau phúc khảo: supersede + insert v(n+1) trong tx này.
+            // retention_deadline copy deadline v1 gốc — không tính lại.
             var cur = previous.get(0);
             resultId = UUID.randomUUID();
             retentionDeadline = toInstant(cur.get("retention_deadline"));
@@ -657,8 +656,8 @@ public class ReviewController {
                 examCore.get("name"), examCore.get("subject"));
         }
 
-        // T20: outbox → Submission /finalize. finalizedAt only on the first
-        // finalize — re-finalize must not touch Submission.finalized_at (D-15).
+        // T20: outbox → Submission /finalize. finalizedAt chỉ set lần finalize
+        // đầu — re-finalize không được đụng Submission.finalized_at (D-15).
         Map<String, Object> payload = new java.util.HashMap<>();
         if (previous.isEmpty()) {
             payload.put("finalizedAt", finalizedAt.toString());
@@ -689,7 +688,7 @@ public class ReviewController {
 
     private record ScoreDecision(BigDecimal score, String source) { }
 
-    /** Latest SET_FINAL_SCORE council decision for the submission, if any. */
+    /** Quyết định SET_FINAL_SCORE mới nhất của hội đồng cho submission, nếu có. */
     private ScoreDecision councilScore(UUID submissionId) {
         var rows = jdbc.queryForList("""
             select cd.final_score, r.reason_type
@@ -724,12 +723,9 @@ public class ReviewController {
     }
 
     /**
-     * Spec 05/§4.1: public {@code POST /submissions/{id}/reviews} — GRADER flags
-     * a submission they are assigned to. Only {@code GRADER_FLAG} is accepted
-     * ({@code REMARK} goes through {@code /remark}); an existing unclosed review
-     * merges the reason as a note (D-21/E-16) instead of failing. Otherwise a
-     * GRADER_FLAG review opens and the submission moves GRADING→REVIEW_REQUIRED
-     * (T14) via the §12 outbox in the same transaction.
+     * Spec 05/§4.1: public {@code POST /submissions/{id}/reviews} — GRADER flag
+     * một submission mình được phân công. Chỉ chấp nhận {@code GRADER_FLAG}; review chưa đóng đã tồn tại thì
+     * gộp lý do thành note thay vì báo lỗi. n.
      */
     @PostMapping("/submissions/{submissionId}/reviews")
     @Transactional
@@ -744,7 +740,7 @@ public class ReviewController {
         if (reason.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "REASON_REQUIRED");
         }
-        UUID graderId = actorIdFromJwt(authorization);
+        UUID graderId = actorIdFromJwt(authorization);//lấy sub từ JWT
         if (graderId == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "RESOURCE_FORBIDDEN");
         }
@@ -760,7 +756,7 @@ public class ReviewController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "RESOURCE_FORBIDDEN");
         }
 
-        // D-21/E-16: một Review chưa đóng tối đa — gộp lý do vào như một note.
+        // Một Review chưa đóng tối đa — gộp lý do vào như một note.
         var unclosed = reviewRepository.findUnclosedBySubmission(submissionId);
         if (!unclosed.isEmpty()) {
             UUID reviewId = (UUID) unclosed.get(0).get("review_id");
@@ -771,6 +767,7 @@ public class ReviewController {
         }
 
         String status = String.valueOf(submission.get("status"));
+        // Bài đang chấm dở
         if (!"GRADING".equals(status)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "INVALID_STATE");
         }
@@ -779,7 +776,7 @@ public class ReviewController {
         try {
             reviewRepository.insertGraderFlag(reviewId, submissionId, examId, reason, graderId);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
-            // Race: một request khác vừa mở review — gộp note thay vì lỗi.
+            // Race: request khác vừa mở review — gộp note thay vì lỗi.
             var raced = reviewRepository.findUnclosedBySubmission(submissionId);
             if (raced.isEmpty()) throw e;
             UUID rid = (UUID) raced.get(0).get("review_id");
@@ -812,7 +809,7 @@ public class ReviewController {
         return null;
     }
 
-    /** §12: enqueue submission status transition; legacy sync fallback without publisher. */
+    /** §12: enqueue chuyển trạng thái submission; fallback sync cũ khi không có publisher. */
     private Map<String, Object> statusEvent(Map<String, Object> outcome, UUID submissionId,
             String newStatus, String expectedStatus, int progress, String reasonCode,
             String idempotencyKey) {
@@ -851,7 +848,7 @@ public class ReviewController {
         return java.time.Instant.parse(String.valueOf(value));
     }
 
-    /** Best-effort {@code sub} claim read; the Gateway already verified the JWT. */
+    /** Đọc claim {@code sub} best-effort; Gateway đã verify JWT. */
     private static UUID actorIdFromJwt(String authorization) {
         try {
             if (authorization != null && authorization.startsWith("Bearer ")) {
@@ -869,7 +866,7 @@ public class ReviewController {
         return null;
     }
 
-    /** Test convenience — no JWT actor, unwraps the response body. */
+    /** Tiện cho test — không actor JWT, unwrap response body. */
     Map<String,Object> decide(UUID reviewId, Map<String,Object> body) {
         return decide(reviewId, body, null).getBody();
     }
@@ -881,10 +878,10 @@ public class ReviewController {
         return decide(reviewId,body,authorization);
     }
     /**
-     * §9.4/§9.5.6 exam results: current FinalResult rows enriched with the
-     * identity/exam snapshot stored at finalize (candidate fields, class,
-     * exam/subject — survives purge) plus live pseudonym for rows not yet
-     * purged, and {@code reviewStatus=REVIEW_REQUIRED} while a remark is open.
+     * §9.4/§9.5.6 kết quả thi: các dòng FinalResult hiện tại được enrich bằng
+     * snapshot identity/exam lưu lúc finalize (field candidate, lớp, kỳ thi/môn
+     * — sống sót sau purge) cộng pseudonym live cho dòng chưa purge, và
+     * {@code reviewStatus=REVIEW_REQUIRED} khi đang có phúc khảo mở.
      */
     @GetMapping("/exams/{examId}/results")
     public Map<String,Object> results(@PathVariable UUID examId) {
@@ -898,7 +895,7 @@ public class ReviewController {
                    purge_status as "purgeStatus",version
             from final_result where exam_id=? and is_current=true order by finalized_at""", examId);
 
-        // Live pseudonyms only for rows whose detail data still exists.
+        // Pseudonym live chỉ cho dòng có dữ liệu chi tiết còn tồn tại.
         List<UUID> liveIds = rows.stream()
             .filter(r -> r.get("submissionId") != null && !"PURGED".equals(String.valueOf(r.get("purgeStatus"))))
             .map(r -> asUuid(r.get("submissionId"))).toList();

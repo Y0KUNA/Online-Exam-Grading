@@ -17,8 +17,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import vn.edu.examgrading.submission.client.IdentityClient;
 import vn.edu.examgrading.submission.domain.Submission;
 import vn.edu.examgrading.submission.domain.SubmissionStatus;
+import vn.edu.examgrading.submission.repository.SubmissionAuditRepository;
 import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
-import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
+import vn.edu.examgrading.submission.repository.SubmissionRepository;
 
 /**
  * Unit tests for {@link UploadCleanupJob} (Ticket 07 task 1): expired
@@ -28,7 +29,7 @@ import vn.edu.examgrading.submission.repository.SubmissionRepositoryMarker;
 @ExtendWith(MockitoExtension.class)
 class UploadCleanupJobTest {
 
-    @Mock private SubmissionRepositoryMarker submissionRepo;
+    @Mock private SubmissionRepository submissionRepo;
     @Mock private SubmissionEventRepository eventRepo;
     @Mock private IdentityClient identityClient;
     @Mock private JdbcTemplate jdbcTemplate;
@@ -39,7 +40,7 @@ class UploadCleanupJobTest {
     @BeforeEach
     void setUp() {
         job = new UploadCleanupJob(submissionRepo, eventRepo, identityClient,
-            jdbcTemplate, Clock.fixed(now, ZoneOffset.UTC));
+            new SubmissionAuditRepository(jdbcTemplate), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private Submission expired(UUID id) {
@@ -59,7 +60,8 @@ class UploadCleanupJobTest {
 
         verify(submissionRepo).failUploading(id, "UPLOAD_ABANDONED");
         verify(eventRepo).append(id, SubmissionStatus.FAILED, 0);
-        verify(jdbcTemplate).update(contains("SUBMISSION_STATUS_CHANGED"), any(), eq(id), contains("UPLOAD_ABANDONED"));
+        verify(jdbcTemplate).update(contains("insert into audit_log"), any(), isNull(),
+            eq("SUBMISSION_STATUS_CHANGED"), eq(id), contains("UPLOAD_ABANDONED"));
         verify(identityClient).releaseBinding(id, "UPLOAD_ABANDONED");
     }
 
@@ -96,7 +98,8 @@ class UploadCleanupJobTest {
         job.run(); // must not throw
 
         verify(eventRepo).append(id, SubmissionStatus.FAILED, 0);
-        verify(jdbcTemplate).update(contains("SUBMISSION_STATUS_CHANGED"), any(), eq(id), any());
+        verify(jdbcTemplate).update(contains("insert into audit_log"), any(), isNull(),
+            eq("SUBMISSION_STATUS_CHANGED"), eq(id), any());
     }
 
     @Test

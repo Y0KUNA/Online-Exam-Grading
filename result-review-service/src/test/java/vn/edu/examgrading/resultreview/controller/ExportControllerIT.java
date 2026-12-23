@@ -162,7 +162,7 @@ class ExportControllerIT {
         assertTrue(body.startsWith("\uFEFF"));
         String[] lines = body.split("\r\n");
         String header = lines[0];
-        for (String col : List.of("Kỳ thi", "SBD", "Phách", "GK1_Tổng", "GK1_Câu1", "GK1_Câu2",
+        for (String col : List.of("Kỳ thi", "SBD", "Số phách", "GK1_Tổng", "GK1_Câu1", "GK1_Câu2",
                 "GK1_Ghi chú", "GK2_Tổng", "Điểm cuối", "Nguồn quyết định", "Trạng thái",
                 "Ghi chú vấn đề")) {
             assertTrue(header.contains(col), "missing column " + col);

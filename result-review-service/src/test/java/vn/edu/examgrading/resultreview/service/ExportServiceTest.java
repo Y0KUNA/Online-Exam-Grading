@@ -86,12 +86,12 @@ class ExportServiceTest {
         ExportService.ExportTable table = service.buildTable(examId);
 
         List<String> headers = table.headers();
-        assertTrue(headers.containsAll(List.of("Kỳ thi", "Môn", "SBD", "Họ tên", "Lớp", "Phách",
+        assertTrue(headers.containsAll(List.of("Kỳ thi", "Môn", "SBD", "Họ tên", "Lớp", "Số phách",
             "GK1_Tổng", "GK1_Câu1", "GK1_Câu2", "GK1_Ghi chú",
             "Điểm cuối", "Nguồn quyết định", "Trạng thái", "Ghi chú vấn đề")));
         assertEquals(1, table.rows().size());
         List<String> row = table.rows().get(0);
-        assertEquals("PSEU-01", row.get(headers.indexOf("Phách")));
+        assertEquals("PSEU-01", row.get(headers.indexOf("Số phách")));
         assertEquals("8.50", row.get(headers.indexOf("GK1_Tổng")));
         assertEquals("4.50", row.get(headers.indexOf("GK1_Câu1")));
         assertEquals("4.00", row.get(headers.indexOf("GK1_Câu2")));
@@ -144,7 +144,7 @@ class ExportServiceTest {
         verify(submissionClient, never()).pseudonymLookup(anyList());
         List<String> row = table.rows().get(0);
         List<String> headers = table.headers();
-        assertEquals("", row.get(headers.indexOf("Phách")));
+        assertEquals("", row.get(headers.indexOf("Số phách")));
         assertEquals("8.50", row.get(headers.indexOf("Điểm cuối")));
     }
 

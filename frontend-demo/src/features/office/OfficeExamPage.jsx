@@ -113,6 +113,7 @@ export default function OfficeExam({
         : Number(result.finalScore).toFixed(2);
     return [
       candidate.candidateNumber,
+      submission?.pseudonym ?? submission?.pseudonymValue ?? "—",
       candidate.fullName,
       candidate.className ?? "—",
       submission?.updatedAt
@@ -136,7 +137,7 @@ export default function OfficeExam({
         String(value).toLocaleLowerCase("vi-VN").includes(normalizedSearch),
       ),
     )
-    .sort((left, right) => Number(right[5] !== "—") - Number(left[5] !== "—"));
+    .sort((left, right) => Number(right[6] !== "—") - Number(left[6] !== "—"));
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const firstRow = (currentPage - 1) * pageSize;
@@ -329,6 +330,7 @@ export default function OfficeExam({
           <Table
             headers={[
               "Số báo danh",
+              "Số phách",
               "Thí sinh",
               "Lớp",
               "Thời điểm nộp",
@@ -338,8 +340,8 @@ export default function OfficeExam({
               "",
             ]}
             rows={pagedRows}
-            statusAt={4}
-            issueAt={5}
+            statusAt={5}
+            issueAt={6}
             action={(row) => {
               const candidate = candidates.find(
                 (item) => item.candidateNumber === row[0],

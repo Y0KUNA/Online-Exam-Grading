@@ -67,4 +67,10 @@ public interface SubmissionRepository {
 
     /** Q-15: swap the submission's template for a reprocess retry (T18). */
     int updateTemplateId(UUID submissionId, UUID templateId);
+
+    /**
+     * Refresh the paper code from the roster when a replacement scan is
+     * completed. The scan itself has no trustworthy machine-readable code.
+     */
+    int updateExamVariant(UUID submissionId, String examVariant);
 }

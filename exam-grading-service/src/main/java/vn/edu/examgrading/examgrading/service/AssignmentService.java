@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.edu.examgrading.common.outbox.JdbcOutboxPublisher;
 import vn.edu.examgrading.common.api.BusinessRuleException;
@@ -34,6 +36,7 @@ import vn.edu.examgrading.examgrading.storage.RubricFileStorage;
 @SuppressWarnings("null")
 public class AssignmentService {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Logger log = LoggerFactory.getLogger(AssignmentService.class);
 
     private final JdbcTemplate jdbc;
     private final AssignmentRepository assignmentRepository;
@@ -95,6 +98,8 @@ public class AssignmentService {
         }
 
         List<Map<String, Object>> created = new ArrayList<>();
+        Map<UUID, UUID> variantsBySubmission = new java.util.HashMap<>();
+        for (UUID submissionId : submissions) variantsBySubmission.put(submissionId, resolveAssignmentVariant(examId, submissionId));
         for (UUID submissionId : submissions) for (UUID graderId : graders) {
             UUID assignmentId = assignmentRepository.restoreCancelledBulkAssignment(examId, submissionId, graderId);
             boolean restored = assignmentId != null;
@@ -102,6 +107,8 @@ public class AssignmentService {
                 assignmentId = UUID.randomUUID();
                 assignmentRepository.insertBulkAssignment(assignmentId, examId, submissionId, graderId);
             }
+            UUID variantId = variantsBySubmission.get(submissionId);
+            if (variantId != null) assignmentRepository.setVariant(assignmentId, variantId);
             created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId,
                 "graderId", graderId, "status", "ASSIGNED", "restored", restored));
         }
@@ -117,6 +124,23 @@ public class AssignmentService {
             }
         }
         return Map.of("created", created);
+    }
+
+    /** Resolves the Submission-owned paper code when possible. Assignment is
+     * deliberately not blocked for legacy uploads or a roster code that has
+     * not yet been imported; those continue through the legacy rubric path. */
+    private UUID resolveAssignmentVariant(UUID examId, UUID submissionId) {
+        Integer currentVariantCount = jdbc.queryForObject("select count(*) from exam_variant where exam_id=? and superseded_at is null", Integer.class, examId);
+        if (currentVariantCount == null || currentVariantCount == 0) return null;
+        Map<String, Object> submission = submissions == null ? null : submissions.submission(submissionId);
+        Object code = submission == null ? null : submission.get("examVariant");
+        if (code == null || code.toString().isBlank()) return null;
+        List<UUID> variants = jdbc.queryForList("select variant_id from exam_variant where exam_id=? and variant_code=? and superseded_at is null", UUID.class, examId, code.toString().trim());
+        if (variants.isEmpty()) {
+            log.warn("No imported variant matches assignment: examId={}, submissionId={}, examVariant={}", examId, submissionId, code);
+            return null;
+        }
+        return variants.getFirst();
     }
 
     /**
@@ -256,9 +280,9 @@ public class AssignmentService {
         } else {
             assignmentId = UUID.randomUUID();
             jdbc.update("""
-                insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status,review_id)
-                values(?,?,?,?,'ASSIGNED',?)
-                """, assignmentId, examId, submissionId, graderId, reviewId);
+                insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status,review_id,variant_id)
+                values(?,?,?,?,'ASSIGNED',?,(select variant_id from grading_assignment where submission_id=? and variant_id is not null order by assigned_at desc limit 1))
+                """, assignmentId, examId, submissionId, graderId, reviewId, submissionId);
         }
 
         // T15b: REVIEW_REQUIRED → GRADING khi assignment regrade đã tồn tại.
@@ -363,7 +387,15 @@ public class AssignmentService {
     }
 
     public Map<String, Object> listAssignments(UUID graderId) {
-        List<Map<String, Object>> items = jdbc.queryForList("select assignment_id as \"assignmentId\",exam_id as \"examId\",submission_id as \"submissionId\",grader_id as \"graderId\",status,assigned_at as \"assignedAt\" from grading_assignment where grader_id=? order by assigned_at desc", graderId);
+        List<Map<String, Object>> items = jdbc.queryForList("select assignment_id as \"assignmentId\",exam_id as \"examId\",submission_id as \"submissionId\",grader_id as \"graderId\",status as \"assignmentStatus\",assigned_at as \"assignedAt\" from grading_assignment where grader_id=? order by assigned_at desc", graderId);
+        // Submission owns the lifecycle status. Read it here as the REST
+        // fallback for a grader whose SSE connection missed an event while a
+        // service was restarting; assignment.status only tracks assignment work.
+        for (Map<String, Object> item : items) {
+            UUID submissionId = (UUID) item.get("submissionId");
+            Map<String, Object> submission = submissions.submission(submissionId);
+            item.put("status", submission.get("status"));
+        }
         // Graders chỉ bao giờ thấy pseudonym, không bao giờ thấy định danh
         // thí sinh (E-08).
         if (identity != null && !items.isEmpty()) {
@@ -373,6 +405,37 @@ public class AssignmentService {
         }
         Map<UUID, String> labels = labelsFor(items.stream().map(i -> (UUID) i.get("submissionId")).distinct().toList());
         items.forEach(i -> i.put("label", labels.get(i.get("assignmentId"))));
+        return Map.of("items", items);
+    }
+
+    /**
+     * Council-only projection of an exam's assignments. It intentionally exposes
+     * a pseudonym instead of candidate identity, while resolving the assigned
+     * grader's display name for allocation oversight.
+     */
+    public Map<String, Object> listExamAssignments(UUID examId) {
+        List<Map<String, Object>> items = jdbc.queryForList("""
+            select assignment_id as "assignmentId", submission_id as "submissionId",
+                   grader_id as "graderId", status as "assignmentStatus",
+                   review_id as "reviewId", assigned_at as "assignedAt"
+            from grading_assignment where exam_id=?
+            order by submission_id, assigned_at, assignment_id
+            """, examId);
+        if (items.isEmpty()) return Map.of("items", items);
+
+        List<UUID> submissionIds = items.stream()
+            .map(item -> (UUID) item.get("submissionId")).distinct().toList();
+        List<UUID> graderIds = items.stream()
+            .map(item -> (UUID) item.get("graderId")).distinct().toList();
+        Map<UUID, String> pseudonyms = identity == null ? Map.of() : identity.pseudonyms(submissionIds);
+        Map<UUID, IdentityClient.UserInfo> graders = identity == null ? Map.of() : identity.usersLookup(graderIds);
+        items.forEach(item -> {
+            UUID submissionId = (UUID) item.get("submissionId");
+            UUID graderId = (UUID) item.get("graderId");
+            IdentityClient.UserInfo grader = graders.get(graderId);
+            item.put("pseudonym", pseudonyms.get(submissionId));
+            item.put("graderName", grader == null ? null : grader.fullName());
+        });
         return Map.of("items", items);
     }
 
@@ -437,11 +500,30 @@ public class AssignmentService {
     public Map<String, Object> attemptContext(UUID attemptId) {
         Map<String, Object> attempt = jdbc.queryForMap("""
             select ga.attempt_id as \"attemptId\", a.submission_id as \"submissionId\", a.exam_id as \"examId\",
-                   ga.status, ga.assignment_id as \"assignmentId\"
+                   a.variant_id as \"variantId\", ga.status, ga.assignment_id as \"assignmentId\"
             from grading_attempt ga join grading_assignment a on a.assignment_id=ga.assignment_id where ga.attempt_id=?
             """, attemptId);
         UUID examId = (UUID) attempt.get("examId");
-        List<Map<String, Object>> questions = QuestionTree.fromRows(jdbc.queryForList("select question_id as \"questionId\",parent_question_id as \"parentQuestionId\",item_code as \"itemCode\",order_no as \"orderNo\",content,max_score as \"maxScore\",required from exam_question where exam_id=? order by order_no", examId));
+        // Some assignments can predate the variant feature. Resolve their
+        // Submission-owned code once and persist the resulting snapshot before
+        // building the grader context; subsequent imports cannot change it.
+        Map<String, Object> submissionInfo = submissions.submission((UUID) attempt.get("submissionId"));
+        UUID variantId = (UUID) attempt.get("variantId");
+        if (variantId == null && submissionInfo != null && submissionInfo.get("examVariant") != null
+                && !String.valueOf(submissionInfo.get("examVariant")).isBlank()) {
+            List<UUID> variants = jdbc.queryForList("select variant_id from exam_variant where exam_id=? and variant_code=? and superseded_at is null",
+                UUID.class, examId, String.valueOf(submissionInfo.get("examVariant")));
+            if (!variants.isEmpty()) {
+                variantId = variants.getFirst();
+                jdbc.update("update grading_assignment set variant_id=? where assignment_id=? and variant_id is null", variantId, attempt.get("assignmentId"));
+            } else {
+                log.warn("Grader context uses legacy structure: no imported variant for examId={}, submissionId={}, examVariant={}",
+                    examId, attempt.get("submissionId"), submissionInfo.get("examVariant"));
+            }
+        }
+        List<Map<String, Object>> questions = QuestionTree.fromRows(variantId == null
+            ? jdbc.queryForList("select question_id as \"questionId\",parent_question_id as \"parentQuestionId\",item_code as \"itemCode\",order_no as \"orderNo\",content,max_score as \"maxScore\",required from exam_question where exam_id=? order by order_no", examId)
+            : jdbc.queryForList("select variant_question_id as \"questionId\",parent_question_id as \"parentQuestionId\",item_code as \"itemCode\",order_no as \"orderNo\",item_code as content,max_score as \"maxScore\",true as required from exam_variant_question where variant_id=? order by order_no", variantId));
         Map<UUID, List<Map<String, Object>>> criteriaByQuestion = new java.util.LinkedHashMap<>();
         jdbc.query("""
             select c.question_id as "questionId", c.criterion_id as "criterionId", c.label,
@@ -455,14 +537,16 @@ public class AssignmentService {
                     "maxScore", rs.getBigDecimal("maxScore"), "orderNo", rs.getInt("orderNo")));
         }, examId);
         QuestionTree.attachCriteria(questions, criteriaByQuestion);
-        List<Map<String, Object>> rubrics = jdbc.queryForList("select rubric_id as \"rubricId\",version,content::text as content,file_name as \"fileName\",object_key as \"objectKey\" from rubric where exam_id=? and status='ACTIVE' order by version desc limit 1", examId);
+        List<Map<String, Object>> rubrics = variantId == null
+            ? jdbc.queryForList("select rubric_id as \"rubricId\",version,content::text as content,file_name as \"fileName\",object_key as \"objectKey\" from rubric where exam_id=? and status='ACTIVE' order by version desc limit 1", examId)
+            : jdbc.queryForList("select r.rubric_id as \"rubricId\",r.version,r.content::text as content,r.file_name as \"fileName\",r.object_key as \"objectKey\" from exam_variant v join rubric r on r.rubric_id=v.rubric_id where v.variant_id=?", variantId);
         Map<String, Object> file = submissions.anonymizedAccess((UUID) attempt.get("submissionId"));
         // Mã đề thi (exam_variant) đi kèm submission từ lúc upload; context trả ra
         // để grader/UI chọn cấu trúc (câu hỏi/rubric) tương ứng với mã đề.
-        Map<String, Object> submissionInfo = submissions.submission((UUID) attempt.get("submissionId"));
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("attemptId", attemptId); result.put("submissionId", attempt.get("submissionId"));
         result.put("examId", attempt.get("examId")); result.put("status", attempt.get("status"));
+        if (variantId != null) result.put("variantId", variantId);
         if (submissionInfo != null && submissionInfo.get("examVariant") != null) {
             result.put("examVariant", submissionInfo.get("examVariant"));
         }
@@ -496,10 +580,14 @@ public class AssignmentService {
         UUID examId = (UUID) attempt.get("examId");
         Map<UUID, BigDecimal> maximums = new java.util.HashMap<>();
         Map<UUID, String> questionLabels = new java.util.HashMap<>();
-        jdbc.query("select q.question_id, q.item_code, q.order_no, q.max_score from exam_question q where q.exam_id=? and not exists (select 1 from exam_question child where child.parent_question_id=q.question_id)", rs -> {
+        UUID variantId = (UUID) attempt.get("variantId");
+        String scoreSql = variantId == null
+            ? "select q.question_id, q.item_code, q.order_no, q.max_score from exam_question q where q.exam_id=? and not exists (select 1 from exam_question child where child.parent_question_id=q.question_id)"
+            : "select q.variant_question_id as question_id, q.item_code, q.order_no, q.max_score from exam_variant_question q where q.variant_id=? and not exists (select 1 from exam_variant_question child where child.parent_question_id=q.variant_question_id)";
+        jdbc.query(scoreSql, rs -> {
             maximums.put((UUID) rs.getObject("question_id"), rs.getBigDecimal("max_score"));
             questionLabels.put((UUID) rs.getObject("question_id"), "Câu " + rs.getInt("order_no"));
-        }, examId);
+        }, variantId == null ? examId : variantId);
         // FR-002: criterion maxScores per question, only loaded when a breakdown is submitted.
         Map<UUID, Map<UUID, BigDecimal>> criteriaMax = new java.util.HashMap<>();
         BigDecimal total = BigDecimal.ZERO;
@@ -565,7 +653,10 @@ public class AssignmentService {
         }
         requireDraft(attempt);
         UUID examId = (UUID) attempt.get("examId");
-        int questionCount = jdbc.queryForObject("select count(*) from exam_question q where q.exam_id=? and not exists (select 1 from exam_question child where child.parent_question_id=q.question_id)", Integer.class, examId);
+        UUID variantId = (UUID) attempt.get("variantId");
+        int questionCount = jdbc.queryForObject(variantId == null
+            ? "select count(*) from exam_question q where q.exam_id=? and not exists (select 1 from exam_question child where child.parent_question_id=q.question_id)"
+            : "select count(*) from exam_variant_question q where q.variant_id=? and not exists (select 1 from exam_variant_question child where child.parent_question_id=q.variant_question_id)", Integer.class, variantId == null ? examId : variantId);
         int scoredCount = jdbc.queryForObject("select count(*) from question_score where attempt_id=?", Integer.class, attemptId);
         if (questionCount == 0 || scoredCount != questionCount) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "MISSING_REQUIRED_SCORE");
@@ -670,7 +761,7 @@ public class AssignmentService {
     private Map<String, Object> attemptForUpdate(UUID attemptId) {
         List<Map<String, Object>> attempts = jdbc.queryForList("""
             select ga.attempt_id as \"attemptId\", ga.assignment_id as \"assignmentId\", ga.status,
-                   a.exam_id as \"examId\", a.submission_id as \"submissionId\", a.grader_id as \"graderId\"
+                   a.exam_id as \"examId\", a.variant_id as \"variantId\", a.submission_id as \"submissionId\", a.grader_id as \"graderId\"
             from grading_attempt ga
             join grading_assignment a on a.assignment_id=ga.assignment_id where ga.attempt_id=? for update
             """, attemptId);

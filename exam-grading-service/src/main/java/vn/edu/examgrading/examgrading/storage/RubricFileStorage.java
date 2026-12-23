@@ -4,6 +4,7 @@ import io.minio.MinioClient;
 import io.minio.PostPolicy;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.StatObjectArgs;
+import io.minio.PutObjectArgs;
 import io.minio.http.Method;
 import io.minio.errors.ErrorResponseException;
 import java.net.URI;
@@ -56,6 +57,16 @@ public final class RubricFileStorage {
         } catch (Exception exception) {
             throw new IllegalStateException("Không thể kiểm tra rubric đã tải", exception);
         }
+    }
+
+    /** Used only by the atomic variant-folder import. The normal single PDF
+     * flow remains browser-to-MinIO with a presigned POST. */
+    public void putPdf(String objectKey, java.io.InputStream input, long size) {
+        if (size < 1 || size > props.maxPdfBytes()) throw new IllegalArgumentException("Kích thước rubric PDF không hợp lệ");
+        try {
+            client.putObject(PutObjectArgs.builder().bucket(props.bucket()).object(objectKey)
+                .stream(input, size, -1).contentType(PDF).build());
+        } catch (Exception exception) { throw new IllegalStateException("Không thể lưu rubric PDF", exception); }
     }
 
     /** Creates a short-lived browser URL for viewing an uploaded rubric PDF. */

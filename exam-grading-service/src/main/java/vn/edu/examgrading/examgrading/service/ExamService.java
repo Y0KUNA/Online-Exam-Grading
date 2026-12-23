@@ -67,6 +67,85 @@ public class ExamService {
         return byQuestion;
     }
     public List<Map<String, Object>> rubrics(UUID examId) { return exams.findRubrics(examId); }
+    public List<Map<String, Object>> variants(UUID examId) { return exams.findVariants(examId); }
+    /** Detail used by the office after folder import: the immutable question
+     * tree and a short-lived URL for this exact variant's marking guide. */
+    public Map<String,Object> variant(UUID examId, UUID variantId) {
+        Map<String,Object> variant = exams.findVariant(examId, variantId);
+        List<Map<String,Object>> questions = QuestionTree.fromRows(exams.findVariantQuestions(variantId));
+        Map<String,Object> result = new java.util.LinkedHashMap<>(variant);
+        result.put("questions", questions);
+        if (rubricFiles != null) {
+            RubricFileStorage.AccessTicket ticket = rubricFiles.presignGet(String.valueOf(variant.get("rubricObjectKey")));
+            result.put("rubricPdfAccessUrl", ticket.url()); result.put("rubricFileAccessExpiresAt", ticket.expiresAt());
+        }
+        return result;
+    }
+
+    /** Parses a folder upload without changing storage or the database. */
+    public Map<String, Object> previewVariantImport(UUID examId, org.springframework.web.multipart.MultipartFile structure,
+            List<org.springframework.web.multipart.MultipartFile> pdfs) throws java.io.IOException {
+        VariantImportParser.Parsed parsed = parseVariantFolder(structure, pdfs);
+        List<String> errors = new ArrayList<>(parsed.errors());
+        Map<String, org.springframework.web.multipart.MultipartFile> files = pdfsByVariant(pdfs, errors);
+        for (String code : parsed.variants().keySet()) if (!files.containsKey(code)) errors.add("Thiếu file PDF cho mã đề " + code + " (cần " + code + ".pdf)");
+        Set<BigDecimal> scales = new java.util.HashSet<>();
+        for (List<VariantImportParser.Item> items : parsed.variants().values()) scales.add(variantTotal(items));
+        if (scales.size() > 1) errors.add("Tổng điểm của mọi mã đề phải bằng nhau");
+        List<Map<String,Object>> preview = new ArrayList<>();
+        for (var entry : parsed.variants().entrySet()) {
+            Map<Integer, List<VariantImportParser.Item>> children = new java.util.TreeMap<>();
+            Map<Integer, VariantImportParser.Item> parents = new java.util.TreeMap<>();
+            for (var item : entry.getValue()) { if (item.child().isBlank()) parents.put(item.question(), item); else children.computeIfAbsent(item.question(), ignored -> new ArrayList<>()).add(item); }
+            for (Integer question : children.keySet()) parents.putIfAbsent(question, new VariantImportParser.Item(question, "", BigDecimal.ZERO));
+            List<Map<String,Object>> questions = new ArrayList<>(); BigDecimal total=BigDecimal.ZERO;
+            for (var parent : parents.entrySet()) { List<VariantImportParser.Item> subs=children.getOrDefault(parent.getKey(), List.of()); BigDecimal score=subs.isEmpty()?parent.getValue().score():subs.stream().map(VariantImportParser.Item::score).reduce(BigDecimal.ZERO,BigDecimal::add); total=total.add(score); List<Map<String,Object>> childRows=new ArrayList<>(); for(var child:subs) childRows.add(Map.of("childQuestion",child.child(),"score",child.score())); questions.add(Map.of("question",parent.getKey(),"score",score,"children",childRows)); }
+            preview.add(Map.of("examVariant",entry.getKey(),"totalScore",total,"questions",questions,"pdfPresent",files.containsKey(entry.getKey())));
+        }
+        return Map.of("valid", errors.isEmpty(), "errors", errors, "variants", preview);
+    }
+
+    /** Commits only a fully validated folder. Re-import supersedes each affected
+     * code and never changes the variant captured by an existing assignment. */
+    @Transactional
+    public Map<String,Object> importVariants(UUID examId, org.springframework.web.multipart.MultipartFile structure,
+            List<org.springframework.web.multipart.MultipartFile> pdfs) throws java.io.IOException {
+        Map<String,Object> preview=previewVariantImport(examId,structure,pdfs);
+        @SuppressWarnings("unchecked") List<String> errors=(List<String>)preview.get("errors");
+        if (!errors.isEmpty()) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, String.join("; ",errors));
+        if (rubricFiles == null) throw new IllegalStateException("Rubric storage is unavailable");
+        VariantImportParser.Parsed parsed=parseVariantFolder(structure,pdfs); List<String> ignored=new ArrayList<>();
+        Map<String,org.springframework.web.multipart.MultipartFile> files=pdfsByVariant(pdfs,ignored);
+        // A multi-variant import becomes the exam's scoring structure. All
+        // variants were checked in preview to share this scale.
+        exams.updateScale(examId, variantTotal(parsed.variants().values().iterator().next()));
+        List<Map<String,Object>> created=new ArrayList<>();
+        for (var entry:parsed.variants().entrySet()) {
+            String code=entry.getKey(); var pdf=files.get(code); int version=exams.nextVariantVersion(examId,code); UUID variantId=UUID.randomUUID();
+            String key="exams/"+examId+"/variants/"+code+"/v"+version+"/rubric.pdf";
+            rubricFiles.putPdf(key,pdf.getInputStream(),pdf.getSize());
+            BigDecimal total=variantTotal(entry.getValue()); exams.supersedeCurrentVariant(examId,code);
+            UUID rubricId=UUID.randomUUID();
+            exams.insertVariantRubric(rubricId,examId,version,pdf.getOriginalFilename(),pdf.getSize(),key);
+            exams.insertVariant(variantId,examId,code,version,total,rubricId);
+            exams.attachRubricToVariant(rubricId,variantId);
+            Map<Integer,UUID> parents=new java.util.HashMap<>(); int order=0;
+            for (Integer question : questionNumbers(entry.getValue())) { UUID id=UUID.randomUUID(); parents.put(question,id); BigDecimal score=hasChildren(entry.getValue(),question)?childTotal(entry.getValue(),question):parentScore(entry.getValue(),question); exams.insertVariantQuestion(id,variantId,null,question,null,"C"+question,score,++order); }
+            for (var item:entry.getValue()) if (!item.child().isBlank()) exams.insertVariantQuestion(UUID.randomUUID(),variantId,parents.get(item.question()),item.question(),item.child(),"C"+item.question()+item.child(),item.score(),++order);
+            created.add(Map.of("variantId",variantId,"examVariant",code,"version",version,"totalScore",total));
+        }
+        return Map.of("imported",created);
+    }
+    private static VariantImportParser.Parsed parseVariantFolder(org.springframework.web.multipart.MultipartFile structure,List<org.springframework.web.multipart.MultipartFile> pdfs) throws java.io.IOException {
+        if(structure==null||structure.isEmpty()||structure.getOriginalFilename()==null||!structure.getOriginalFilename().equalsIgnoreCase("structure.xlsx")) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,"Thiếu structure.xlsx");
+        return VariantImportParser.parse(structure.getInputStream());
+    }
+    private static Map<String,org.springframework.web.multipart.MultipartFile> pdfsByVariant(List<org.springframework.web.multipart.MultipartFile> pdfs,List<String> errors) throws java.io.IOException { Map<String,org.springframework.web.multipart.MultipartFile> result=new java.util.LinkedHashMap<>(); for(var pdf:pdfs==null?List.<org.springframework.web.multipart.MultipartFile>of():pdfs){String name=pdf.getOriginalFilename()==null?"":pdf.getOriginalFilename(); if(!name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")){errors.add("File "+name+" không phải PDF");continue;} String code=name.substring(0,name.length()-4); if(code.isBlank()||result.putIfAbsent(code,pdf)!=null) errors.add("Trùng file PDF cho mã đề "+code); try(var in=pdf.getInputStream()){byte[] header=in.readNBytes(5);if(header.length<5||header[0]!='%'||header[1]!='P'||header[2]!='D'||header[3]!='F'||header[4]!='-')errors.add("File "+name+" không phải PDF hợp lệ");}} return result; }
+    private static boolean hasChildren(List<VariantImportParser.Item> items,int question){return items.stream().anyMatch(i->i.question()==question&&!i.child().isBlank());}
+    private static BigDecimal childTotal(List<VariantImportParser.Item> items,int question){return items.stream().filter(i->i.question()==question&&!i.child().isBlank()).map(VariantImportParser.Item::score).reduce(BigDecimal.ZERO,BigDecimal::add);}
+    private static BigDecimal parentScore(List<VariantImportParser.Item> items, int question) { return items.stream().filter(i -> i.question() == question && i.child().isBlank()).map(VariantImportParser.Item::score).findFirst().orElse(BigDecimal.ZERO); }
+    private static java.util.SortedSet<Integer> questionNumbers(List<VariantImportParser.Item> items) { java.util.SortedSet<Integer> numbers = new java.util.TreeSet<>(); for (var item : items) numbers.add(item.question()); return numbers; }
+    private static BigDecimal variantTotal(List<VariantImportParser.Item> items){return questionNumbers(items).stream().map(question -> hasChildren(items,question)?childTotal(items,question):parentScore(items,question)).reduce(BigDecimal.ZERO,BigDecimal::add);}
 
     /** Supplies a short-lived signed URL rather than exposing a MinIO object key. */
     public Map<String, Object> rubricPdf(UUID examId, UUID rubricId) {
@@ -329,9 +408,11 @@ public class ExamService {
             throw new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "EXAM_NO_ACTIVE_RUBRIC");
         }
-        BigDecimal total = exams.totalMaxScore(examId);
+        List<BigDecimal> variantTotals = exams.currentVariantTotals(examId);
+        if (variantTotals == null) variantTotals = List.of(); // legacy focused mocks
+        BigDecimal total = variantTotals.isEmpty() ? exams.totalMaxScore(examId) : variantTotals.getFirst();
         BigDecimal scale = (BigDecimal) exam.get("scale");
-        if (total.compareTo(scale) != 0) {
+        if (total.compareTo(scale) != 0 || variantTotals.stream().anyMatch(value -> value.compareTo(scale) != 0)) {
             throw new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "SCORE_SCALE_MISMATCH");
         }

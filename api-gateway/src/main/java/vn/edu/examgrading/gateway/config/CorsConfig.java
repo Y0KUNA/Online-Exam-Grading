@@ -18,7 +18,7 @@ public class CorsConfig {
     CorsWebFilter corsWebFilter(@Value("${CORS_ALLOWED_ORIGINS:http://localhost:5173}") String allowedOrigins) {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(List.of(allowedOrigins.split(",")));
-        cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cors.addAllowedHeader(CorsConfiguration.ALL);
         cors.setExposedHeaders(List.of("X-Request-Id", "ETag"));
         cors.setMaxAge(3600L);

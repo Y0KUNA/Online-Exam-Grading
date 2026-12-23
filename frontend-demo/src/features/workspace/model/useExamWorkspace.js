@@ -215,14 +215,15 @@ export default function useExamWorkspace() {
     return () => aborter.abort();
   }, [selectedExamId, revision, role, user?.userId]);
 
-  // Keep office and council projections current while workers and grading workflows change a submission.
+  // Keep every role's projection current while workers and grading workflows change a submission.
   // The REST reload is intentional: it prevents an old replayed SSE event from
   // overwriting the current submission projection in local state.
   useEffect(() => {
-    if (!authToken || !["office", "council"].includes(role) || !selectedExamId) return undefined;
+    if (!authToken || !["office", "council", "grader"].includes(role) || !selectedExamId) return undefined;
     const aborter = new AbortController();
     let reconnectTimer;
     let refreshTimer;
+    let fallbackTimer;
     let lastEventId = submissionEventId.current.get(selectedExamId);
 
     const scheduleRefresh = () => {
@@ -240,6 +241,13 @@ export default function useExamWorkspace() {
               lastEventId = event.id;
               submissionEventId.current.set(selectedExamId, event.id);
             }
+            // Update the row first, then reload the authoritative role-specific
+            // projection. A paper reported for review becomes unavailable at once.
+            setSubmissions((items) => items.map((item) =>
+              item.submissionId === event.submissionId
+                ? { ...item, status: event.status }
+                : item,
+            ));
             scheduleRefresh();
           },
         });
@@ -251,11 +259,17 @@ export default function useExamWorkspace() {
     // SSE only carries changes made after the connection is established. Reload
     // the REST projection once so statuses changed before subscribing are shown.
     scheduleRefresh();
+    // Submission status is also read through the assignment REST projection.
+    // This covers a server restart or a dropped stream that has no event to replay.
+    if (role === "grader") {
+      fallbackTimer = setInterval(() => setRevision((value) => value + 1), 15_000);
+    }
     connect();
     return () => {
       aborter.abort();
       clearTimeout(reconnectTimer);
       clearTimeout(refreshTimer);
+      clearInterval(fallbackTimer);
     };
   }, [authToken, role, selectedExamId]);
 

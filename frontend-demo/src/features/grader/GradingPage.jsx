@@ -9,6 +9,7 @@ import RubricPdf from "./RubricPdf";
 export default function Grading({
   back,
   assignment,
+  submissionStatus,
   onCompleted,
   actionRef,
   onToolbarChange,
@@ -22,6 +23,7 @@ export default function Grading({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [incompleteQuestions, setIncompleteQuestions] = useState(null);
+  const isBlocked = submissionStatus === "REVIEW_REQUIRED";
   const leaves = (items) =>
     items.flatMap((item) =>
       item.children?.length ? leaves(item.children) : [item],
@@ -85,7 +87,7 @@ export default function Grading({
     0,
   );
   const save = async (confirm, scoreBlanksAsZero = false) => {
-    if (!attemptId || status === "CONFIRMED") return;
+    if (!attemptId || status === "CONFIRMED" || isBlocked) return;
     let confirmed = false;
     setSaving(true);
     setError("");
@@ -118,6 +120,7 @@ export default function Grading({
     }
   };
   const requestComplete = () => {
+    if (isBlocked) return;
     const incomplete = leafQuestions.filter((question) =>
       isBlankScore(scores[question.questionId]),
     );
@@ -132,9 +135,10 @@ export default function Grading({
       back,
       saveDraft: () => save(false),
       complete: requestComplete,
-      disabled: saving || status === "CONFIRMED",
+      disabled: saving || status === "CONFIRMED" || isBlocked,
       completed: status === "CONFIRMED",
       report: async () => {
+        if (isBlocked) return;
         const reason = window.prompt("Mô tả vấn đề cần Hội đồng xử lý:");
         if (!reason?.trim() || !assignment?.submissionId) return;
         try {
@@ -170,14 +174,14 @@ export default function Grading({
           <div className="score-entry-list">
             {leafQuestions.map((question) => (
               <label key={question.questionId}>
-                <b>{question.itemCode ?? `Câu ${question.orderNo}`}</b>
+                <b>{question.itemCode ?? `${question.orderNo}`}</b>
                 <input
                   aria-label={`Điểm ${question.itemCode ?? question.orderNo}`}
                   type="number"
                   min="0"
                   max={question.maxScore}
                   step=".25"
-                  disabled={status === "CONFIRMED"}
+                  disabled={status === "CONFIRMED" || isBlocked}
                   value={scores[question.questionId] ?? ""}
                   onChange={(event) =>
                     setScores((current) => ({
@@ -197,7 +201,9 @@ export default function Grading({
                 <h3>Bài làm</h3>
               </div>
               <Status>
-                {status === "CONFIRMED" ? "Đã chấm" : "Đang chấm"}
+                {isBlocked
+                  ? "Cần xử lý"
+                  : status === "CONFIRMED" ? "Đã chấm" : "Đang chấm"}
               </Status>
             </div>
             <Scan

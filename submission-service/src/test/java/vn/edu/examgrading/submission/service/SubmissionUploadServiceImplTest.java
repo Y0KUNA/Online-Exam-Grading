@@ -838,6 +838,24 @@ class SubmissionUploadServiceImplTest {
     }
 
     @Test
+    void completeReplacement_refreshesVariantFromCorrectedRoster() throws Exception {
+        Submission submission = replaceableSubmission(SubmissionStatus.FAILED, "PDF_CORRUPT");
+        var repl = pendingReplacement(submission.submissionId(), 2, "k/v2.pdf");
+        UUID candidateId = UUID.randomUUID();
+        stubCompleteBase(submission, repl);
+        gateway.put("original", "k/v2.pdf", new byte[]{1}, "application/pdf");
+        when(submissionRepo.completeReplacement(submission.submissionId(), 2)).thenReturn(1);
+        when(identityClient.getSubmissionIdentity(submission.submissionId()))
+            .thenReturn(new SubmissionIdentity(candidateId, "S01", "Candidate", "12A", "P001"));
+        when(identityClient.candidateVariant(submission.examId(), candidateId, null)).thenReturn("MD-02");
+
+        Map<String, Object> result = service.completeReplacement(submission.submissionId(), repl.replacementId());
+
+        verify(submissionRepo).updateExamVariant(submission.submissionId(), "MD-02");
+        assertEquals("MD-02", result.get("examVariant"));
+    }
+
+    @Test
     void completeReplacement_reviewRequired_resolvesReview() throws Exception {
         Submission submission = replaceableSubmission(SubmissionStatus.REVIEW_REQUIRED, null);
         var repl = pendingReplacement(submission.submissionId(), 3, "k/v3.pdf");

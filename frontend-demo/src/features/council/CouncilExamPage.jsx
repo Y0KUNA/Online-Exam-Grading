@@ -3,6 +3,7 @@ import Button from "../../components/Button";
 import Table from "../../components/Table";
 import Header from "../../components/workspace/Header";
 import { AssignmentModal, RegradeAssignmentModal, ReviewDecisionModal } from "../office/OfficeDialogs";
+import CouncilAssignmentModal from "./CouncilAssignmentModal";
 import CouncilExamConfigModal from "./CouncilExamConfigModal";
 
 export default function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
@@ -10,6 +11,7 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
   const [regradeReview, setRegradeReview] = useState(null);
   const [reviewDecision, setReviewDecision] = useState(null);
   const [viewingConfig, setViewingConfig] = useState(false);
+  const [viewingAssignments, setViewingAssignments] = useState(false);
   const scoreText = (score) =>
     score === null || score === undefined ? "—" : Number(score).toFixed(2);
   const graderCount = exam.crossGradingEnabled
@@ -111,6 +113,9 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
         <Button className="secondary" onClick={() => setViewingConfig(true)}>
           Xem cấu hình
         </Button>
+        <Button className="secondary" onClick={() => setViewingAssignments(true)}>
+          Xem phân công
+        </Button>
       </Header>
       <main className="content">
         <div className="detail">
@@ -200,6 +205,12 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
         <CouncilExamConfigModal
           exam={exam}
           close={() => setViewingConfig(false)}
+        />
+      )}
+      {viewingAssignments && (
+        <CouncilAssignmentModal
+          examId={exam.examId}
+          close={() => setViewingAssignments(false)}
         />
       )}
     </>

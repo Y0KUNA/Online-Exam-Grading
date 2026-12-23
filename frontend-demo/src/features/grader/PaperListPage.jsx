@@ -44,8 +44,13 @@ export default function PaperList({ exam, submissions, back, grade }) {
               <Button
                 className="link"
                 onClick={() => grade(submissions[index])}
+                disabled={!['READY_FOR_GRADING', 'GRADING', 'COMPLETED'].includes(submissions[index]?.status)}
               >
-                {r[2] === "Đã chấm" ? "Xem lượt chấm" : "Bắt đầu chấm →"}
+                {submissions[index]?.status === "COMPLETED"
+                  ? "Xem lượt chấm"
+                  : ['READY_FOR_GRADING', 'GRADING'].includes(submissions[index]?.status)
+                    ? "Bắt đầu chấm →"
+                    : "Đang xử lý"}
               </Button>
             )}
           />

@@ -353,7 +353,7 @@ export default function OfficeExam({
                     {canReplaceFile && (
                       <Button
                         onClick={() =>
-                          setReplacingSubmission({ submission, review })
+                          setReplacingSubmission({ submission, review, candidate })
                         }
                       >
                         Thay bản scan
@@ -520,6 +520,7 @@ export default function OfficeExam({
         <ReplaceScanModal
           submission={replacingSubmission.submission}
           review={replacingSubmission.review}
+          candidate={replacingSubmission.candidate}
           close={() => setReplacingSubmission(null)}
           refresh={refresh}
         />

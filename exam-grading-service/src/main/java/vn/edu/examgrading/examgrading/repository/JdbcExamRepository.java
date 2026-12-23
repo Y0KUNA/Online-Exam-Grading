@@ -74,6 +74,38 @@ public class JdbcExamRepository {
         return jdbc.queryForObject("select count(*) from grading_assignment where exam_id=?", Integer.class, examId);
     }
 
+    public List<Map<String, Object>> findVariants(UUID examId) {
+        return jdbc.queryForList("select v.variant_id as \"variantId\",v.variant_code as \"variantCode\",v.version,v.total_score as \"totalScore\",r.file_name as \"rubricFileName\",v.created_at as \"createdAt\",v.superseded_at as \"supersededAt\" from exam_variant v join rubric r on r.rubric_id=v.rubric_id where v.exam_id=? order by v.variant_code,v.version desc", examId);
+    }
+    public Map<String,Object> findVariant(UUID examId, UUID variantId) {
+        return jdbc.queryForMap("select v.variant_id as \"variantId\",v.variant_code as \"variantCode\",v.version,v.total_score as \"totalScore\",r.file_name as \"rubricFileName\",r.object_key as \"rubricObjectKey\",v.superseded_at as \"supersededAt\" from exam_variant v join rubric r on r.rubric_id=v.rubric_id where v.exam_id=? and v.variant_id=?", examId, variantId);
+    }
+    public void supersedeCurrentVariant(UUID examId, String code) {
+        jdbc.update("update rubric set status='SUPERSEDED' where rubric_id in (select rubric_id from exam_variant where exam_id=? and variant_code=? and superseded_at is null)", examId, code);
+        jdbc.update("update exam_variant set superseded_at=now() where exam_id=? and variant_code=? and superseded_at is null", examId, code);
+    }
+    public int nextVariantVersion(UUID examId, String code) {
+        Integer value=jdbc.queryForObject("select coalesce(max(version),0)+1 from exam_variant where exam_id=? and variant_code=?", Integer.class, examId, code); return value == null ? 1 : value;
+    }
+    public void insertVariant(UUID id, UUID examId, String code, int version, BigDecimal total, UUID rubricId) {
+        jdbc.update("insert into exam_variant(variant_id,exam_id,variant_code,version,total_score,rubric_id) values(?,?,?,?,?,?)", id,examId,code,version,total,rubricId);
+    }
+    public void insertVariantRubric(UUID rubricId, UUID examId, int version, String fileName, long fileSize, String objectKey) {
+        jdbc.update("insert into rubric(rubric_id,exam_id,content,status,version,file_name,file_size_bytes,content_type,object_key) values(?,?,cast('{\"type\":\"EXAM_VARIANT\"}' as jsonb),'ACTIVE',?,?,?,'application/pdf',?)", rubricId,examId,version,fileName,fileSize,objectKey);
+    }
+    public void attachRubricToVariant(UUID rubricId, UUID variantId) {
+        jdbc.update("update rubric set variant_id=? where rubric_id=?", variantId, rubricId);
+    }
+    public void insertVariantQuestion(UUID id, UUID variantId, UUID parentId, int questionNo, String child, String code, BigDecimal maxScore, int orderNo) {
+        jdbc.update("insert into exam_variant_question(variant_question_id,variant_id,parent_question_id,question_no,child_question,item_code,max_score,order_no) values(?,?,?,?,?,?,?,?)",id,variantId,parentId,questionNo,child,code,maxScore,orderNo);
+    }
+    public Map<String, Object> findCurrentVariant(UUID examId, String code) {
+        return jdbc.queryForMap("select v.variant_id as \"variantId\",v.variant_code as \"variantCode\",v.total_score as \"totalScore\",r.file_name as \"rubricFileName\",r.object_key as \"rubricObjectKey\" from exam_variant v join rubric r on r.rubric_id=v.rubric_id where v.exam_id=? and v.variant_code=? and v.superseded_at is null",examId,code);
+    }
+    public List<Map<String,Object>> findVariantQuestions(UUID variantId) {
+        return jdbc.queryForList("select variant_question_id as \"questionId\",parent_question_id as \"parentQuestionId\",item_code as \"itemCode\",order_no as \"orderNo\",max_score as \"maxScore\",question_no as \"questionNo\",child_question as \"childQuestion\" from exam_variant_question where variant_id=? order by order_no",variantId);
+    }
+
     public void insertRubric(UUID id, UUID examId, String content) {
         jdbc.update("insert into rubric(rubric_id,exam_id,content) values(?,?,cast(? as jsonb))", id, examId, content);
     }
@@ -127,7 +159,7 @@ public class JdbcExamRepository {
     }
 
     public void supersedeActiveRubrics(UUID examId) {
-        jdbc.update("update rubric set status='SUPERSEDED' where exam_id=? and status='ACTIVE'", examId);
+        jdbc.update("update rubric set status='SUPERSEDED' where exam_id=? and status='ACTIVE' and variant_id is null", examId);
     }
 
     public String findRubricContent(UUID rubricId, UUID examId) {
@@ -156,6 +188,9 @@ public class JdbcExamRepository {
                 "select coalesce(sum(max_score),0) from exam_question where exam_id=? and parent_question_id is null",
                 BigDecimal.class, examId);
         return total == null ? BigDecimal.ZERO : total;
+    }
+    public List<BigDecimal> currentVariantTotals(UUID examId) {
+        return jdbc.queryForList("select total_score from exam_variant where exam_id=? and superseded_at is null order by variant_code", BigDecimal.class, examId);
     }
 
     public boolean transitionStatus(UUID examId, String fromStatus, String toStatus) {

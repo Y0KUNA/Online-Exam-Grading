@@ -33,6 +33,12 @@ public class AssignmentController {
         return assignments.councilOverview(examId);
     }
 
+    /** Anonymous assignment roster for the Council's allocation review. */
+    @GetMapping("/api/v1/exams/{examId}/assignments")
+    public Map<String, Object> listForExam(@PathVariable UUID examId) {
+        return assignments.listExamAssignments(examId);
+    }
+
     /**
      * SINGLE_REVIEW assignment (T15b): EO assigns one grader to re-grade a
      * submission under an ACTION_AUTHORIZED(REGRADE) review. Routed here by the

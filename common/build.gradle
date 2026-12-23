@@ -8,6 +8,9 @@ dependencies {
     api 'io.micrometer:micrometer-core:1.14.2'
     api 'com.fasterxml.jackson.core:jackson-databind:2.18.2'
     api 'org.slf4j:slf4j-api:2.0.16'
+    // The common request logger is used by servlet-based services; each
+    // Spring Boot web service provides this API at runtime.
+    compileOnly 'jakarta.servlet:jakarta.servlet-api:6.0.0'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testImplementation 'org.mockito:mockito-core:5.14.2'
     testImplementation 'org.mockito:mockito-junit-jupiter:5.14.2'

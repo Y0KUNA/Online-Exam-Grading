@@ -35,12 +35,13 @@ public class GatewaySecurityConfig {
                 .pathMatchers("/api/v1/exams/*/candidates/**").hasRole("EXAM_OFFICE")
                 // G3: grader registry is EXAM_OFFICE-only for every method.
                 .pathMatchers("/api/v1/exams/*/graders", "/api/v1/exams/*/graders/**").hasRole("EXAM_OFFICE")
-                // Council may view the anonymous exam-level list only; submission
-                // details remain restricted to the exam office.
+                // Status streams contain only anonymized aggregate data. A grader
+                // uses them to stop grading promptly when a paper enters review.
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions").hasAnyRole("EXAM_OFFICE", "COUNCIL")
-                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/events").hasAnyRole("EXAM_OFFICE", "COUNCIL")
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/events").hasAnyRole("EXAM_OFFICE", "COUNCIL", "GRADER")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/submissions/**").hasRole("EXAM_OFFICE")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/grading-overview").hasRole("COUNCIL")
+                .pathMatchers(HttpMethod.GET, "/api/v1/exams/*/assignments").hasRole("COUNCIL")
                 .pathMatchers(HttpMethod.GET, "/api/v1/exams/**").hasAnyRole("EXAM_OFFICE", "GRADER", "COUNCIL")
                 .pathMatchers(HttpMethod.POST, "/api/v1/reviews/*/decision", "/api/v1/reviews/*/council-decision").hasRole("COUNCIL")
                 // Council owns both initial and regrade assignment decisions.

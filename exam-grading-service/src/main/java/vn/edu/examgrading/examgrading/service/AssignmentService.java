@@ -82,9 +82,16 @@ public class AssignmentService {
         if (!"ACTIVE".equals(exam.get("status"))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "EXAM_NOT_ACTIVE");
         }
-        int requiredGraders = ((Number) exam.get("graderCount")).intValue();
-        boolean cross = Boolean.TRUE.equals(exam.get("crossGradingEnabled"));
-        if ((cross && graders.size() != requiredGraders) || (!cross && graders.size() != 1)) throw new IllegalArgumentException("GRADER_COUNT_MISMATCH");
+        int gradersPerSubmission = Boolean.TRUE.equals(exam.get("crossGradingEnabled"))
+            ? ((Number) exam.get("graderCount")).intValue()
+            : 1;
+        // The selected pool may be larger than the number of graders required
+        // for a paper. This lets the Council spread the workload across all
+        // selected graders; cross-grading still keeps every paper's graders
+        // distinct.
+        if (graders.size() < gradersPerSubmission) {
+            throw new IllegalArgumentException("GRADER_COUNT_MISMATCH");
+        }
         // G3/Q-B1: khi kỳ thi đã đăng ký giám khảo, bulk assign chỉ nhận
         // thành viên registry; registry rỗng giữ pool GRADER tùy ý kiểu cũ.
         List<UUID> registered = assignmentRepository.findRegisteredGraderIds(examId);
@@ -100,17 +107,23 @@ public class AssignmentService {
         List<Map<String, Object>> created = new ArrayList<>();
         Map<UUID, UUID> variantsBySubmission = new java.util.HashMap<>();
         for (UUID submissionId : submissions) variantsBySubmission.put(submissionId, resolveAssignmentVariant(examId, submissionId));
-        for (UUID submissionId : submissions) for (UUID graderId : graders) {
-            UUID assignmentId = assignmentRepository.restoreCancelledBulkAssignment(examId, submissionId, graderId);
-            boolean restored = assignmentId != null;
-            if (!restored) {
-                assignmentId = UUID.randomUUID();
-                assignmentRepository.insertBulkAssignment(assignmentId, examId, submissionId, graderId);
+        for (int submissionIndex = 0; submissionIndex < submissions.size(); submissionIndex++) {
+            UUID submissionId = submissions.get(submissionIndex);
+            for (int slot = 0; slot < gradersPerSubmission; slot++) {
+                // Round-robin the selected pool. With cross grading, shifting
+                // each slot guarantees distinct graders for the same paper.
+                UUID graderId = graders.get((submissionIndex + slot) % graders.size());
+                UUID assignmentId = assignmentRepository.restoreCancelledBulkAssignment(examId, submissionId, graderId);
+                boolean restored = assignmentId != null;
+                if (!restored) {
+                    assignmentId = UUID.randomUUID();
+                    assignmentRepository.insertBulkAssignment(assignmentId, examId, submissionId, graderId);
+                }
+                UUID variantId = variantsBySubmission.get(submissionId);
+                if (variantId != null) assignmentRepository.setVariant(assignmentId, variantId);
+                created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId,
+                    "graderId", graderId, "status", "ASSIGNED", "restored", restored));
             }
-            UUID variantId = variantsBySubmission.get(submissionId);
-            if (variantId != null) assignmentRepository.setVariant(assignmentId, variantId);
-            created.add(Map.of("assignmentId", assignmentId, "submissionId", submissionId,
-                "graderId", graderId, "status", "ASSIGNED", "restored", restored));
         }
         // Submission sở hữu status mà Văn phòng hiển thị. §12: call status đi
         // qua outbox trong cùng transaction; không có outbox (test tập trung)

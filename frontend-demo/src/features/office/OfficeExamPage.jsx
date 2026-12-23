@@ -33,6 +33,9 @@ export default function OfficeExam({
   const [candidatesLoading, setCandidatesLoading] = useState(true);
   const [remarkingSubmission, setRemarkingSubmission] = useState(null);
   const [replacingSubmission, setReplacingSubmission] = useState(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   useEffect(() => {
     const aborter = new AbortController();
     setCandidatesLoading(true);
@@ -125,6 +128,19 @@ export default function OfficeExam({
       score,
     ];
   });
+  const normalizedSearch = search.trim().toLocaleLowerCase("vi-VN");
+  const visibleRows = rows
+    .filter((row) =>
+      !normalizedSearch ||
+      row.some((value) =>
+        String(value).toLocaleLowerCase("vi-VN").includes(normalizedSearch),
+      ),
+    )
+    .sort((left, right) => Number(right[5] !== "—") - Number(left[5] !== "—"));
+  const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const firstRow = (currentPage - 1) * pageSize;
+  const pagedRows = visibleRows.slice(firstRow, firstRow + pageSize);
 
   async function handleBulkUpload(event) {
     const files = Array.from(event.target.files || []);
@@ -263,7 +279,7 @@ export default function OfficeExam({
                 ·{" "}
                 {!exam.templateId
                   ? "Hãy chọn mẫu giấy thi trong Thiết lập trước khi tải bài."
-                  : "Chọn tệp PDF ở đúng dòng thí sinh"}
+                  : ""}
               </p>
             </div>
             <label className="upload-btn">
@@ -293,6 +309,23 @@ export default function OfficeExam({
               Không thể tải danh sách thí sinh: {candidateError}
             </p>
           )}
+          <div className="table-tools">
+            <label className="table-search">
+              <span>Tìm kiếm</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="SBD, tên, lớp, trạng thái hoặc vấn đề"
+              />
+            </label>
+            <span className="table-summary">
+              {visibleRows.length} thí sinh{visibleRows.length !== rows.length ? ` / ${rows.length}` : ""}
+            </span>
+          </div>
           <Table
             headers={[
               "Số báo danh",
@@ -304,7 +337,7 @@ export default function OfficeExam({
               "Điểm",
               "",
             ]}
-            rows={rows}
+            rows={pagedRows}
             statusAt={4}
             issueAt={5}
             action={(row) => {
@@ -498,6 +531,25 @@ export default function OfficeExam({
               );
             }}
           />
+          {!visibleRows.length && rows.length > 0 && (
+            <p className="empty-state">Không tìm thấy thí sinh phù hợp.</p>
+          )}
+          {visibleRows.length > pageSize && (
+            <div className="pagination" aria-label="Phân trang thí sinh">
+              <span>
+                {firstRow + 1}–{Math.min(firstRow + pageSize, visibleRows.length)} / {visibleRows.length}
+              </span>
+              <div>
+                <Button className="secondary" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>
+                  ← Trước
+                </Button>
+                <span>Trang {currentPage}/{totalPages}</span>
+                <Button className="secondary" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>
+                  Sau →
+                </Button>
+              </div>
+            </div>
+          )}
         </section>
         <div className="actions bottom">
           <Button

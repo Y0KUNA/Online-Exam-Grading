@@ -102,6 +102,7 @@ class InternalGradingControllerIT {
         jdbc.update("delete from exam_grader where exam_id=?", examId);
         jdbc.update("delete from exam_question where exam_id=?", examId);
         jdbc.update("delete from idempotency_record where idempotency_key like 'it-%'");
+        jdbc.update("update exam set status='DRAFT', cross_grading_enabled=false, grader_count=1 where exam_id=?", examId);
     }
 
     private UUID newAssignment(UUID submissionId, String status) {
@@ -566,6 +567,38 @@ class InternalGradingControllerIT {
             new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(
                 java.util.List.of(submissionId), java.util.List.of(UUID.randomUUID())));
         assertEquals(1, ((java.util.List<?>) result.get("created")).size());
+    }
+
+    @Test
+    void bulkAssign_distributesSelectedPoolRoundRobin_forSingleAndCrossGrading() {
+        activateExam();
+        java.util.List<UUID> graders = java.util.List.of(
+            UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        java.util.List<UUID> submissions = java.util.List.of(
+            UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+            UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+
+        Map<String, Object> single = assignments.bulkAssign(examId,
+            new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(submissions, graders));
+        assertEquals(10, ((java.util.List<?>) single.get("created")).size());
+        for (UUID grader : graders) {
+            assertEquals(2, jdbc.queryForObject(
+                "select count(*) from grading_assignment where exam_id=? and grader_id=?", Integer.class, examId, grader));
+        }
+
+        jdbc.update("delete from grading_assignment where exam_id=?", examId);
+        jdbc.update("update exam set cross_grading_enabled=true, grader_count=2 where exam_id=?", examId);
+        Map<String, Object> cross = assignments.bulkAssign(examId,
+            new vn.edu.examgrading.examgrading.dto.BulkAssignmentRequest(submissions, graders));
+        assertEquals(20, ((java.util.List<?>) cross.get("created")).size());
+        for (UUID submission : submissions) {
+            assertEquals(2, jdbc.queryForObject(
+                "select count(distinct grader_id) from grading_assignment where submission_id=?", Integer.class, submission));
+        }
+        for (UUID grader : graders) {
+            assertEquals(4, jdbc.queryForObject(
+                "select count(*) from grading_assignment where exam_id=? and grader_id=?", Integer.class, examId, grader));
+        }
     }
 
     @Test

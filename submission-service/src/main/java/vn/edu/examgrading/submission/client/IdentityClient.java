@@ -77,6 +77,17 @@ public class IdentityClient {
         }
     }
 
+    /** Candidate roster is authoritative for the paper code. */
+    @SuppressWarnings("unchecked")
+    public String candidateVariant(UUID examId, UUID candidateId, String authorization) {
+        String url = identityBaseUrl + "/internal/v1/exams/" + examId + "/candidates/" + candidateId + "/variant";
+        HttpHeaders headers = new HttpHeaders();
+        if (authorization != null && !authorization.isBlank()) headers.set(HttpHeaders.AUTHORIZATION, authorization);
+        Map<String,Object> body = restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), Map.class).getBody();
+        Object value = body == null ? null : body.get("examVariant");
+        return value == null ? null : value.toString().trim();
+    }
+
     /**
      * Call Identity Service to release binding.
      * Used when upload fails (UPLOAD_ABANDONED, FILE_TOO_LARGE).

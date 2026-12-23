@@ -76,6 +76,16 @@ public class ExamController {
 
     @GetMapping("/{examId}/rubrics") public List<Map<String, Object>> rubrics(@PathVariable UUID examId) { return exams.rubrics(examId); }
 
+    @GetMapping("/{examId}/variants") public List<Map<String,Object>> variants(@PathVariable UUID examId) { return exams.variants(examId); }
+    @GetMapping("/{examId}/variants/{variantId}") public Map<String,Object> variant(@PathVariable UUID examId, @PathVariable UUID variantId) { return exams.variant(examId, variantId); }
+    @PostMapping(value="/{examId}/variants/import/preview", consumes=org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String,Object> previewVariants(@PathVariable UUID examId, @org.springframework.web.bind.annotation.RequestPart("structure") org.springframework.web.multipart.MultipartFile structure,
+            @org.springframework.web.bind.annotation.RequestPart(value="pdfs",required=false) List<org.springframework.web.multipart.MultipartFile> pdfs) throws java.io.IOException { return exams.previewVariantImport(examId,structure,pdfs); }
+    @PostMapping(value="/{examId}/variants/import", consumes=org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> importVariants(@PathVariable UUID examId, @org.springframework.web.bind.annotation.RequestPart("structure") org.springframework.web.multipart.MultipartFile structure,
+            @org.springframework.web.bind.annotation.RequestPart(value="pdfs",required=false) List<org.springframework.web.multipart.MultipartFile> pdfs) throws java.io.IOException { return exams.importVariants(examId,structure,pdfs); }
+
     @GetMapping("/{examId}/rubrics/{rubricId}/file")
     public Map<String, Object> rubricPdf(@PathVariable UUID examId, @PathVariable UUID rubricId) {
         return exams.rubricPdf(examId, rubricId);

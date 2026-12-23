@@ -155,7 +155,7 @@ public class ExportService {
         }
 
         List<String> headers = new ArrayList<>(List.of(
-            "Kỳ thi", "Môn", "SBD", "Họ tên", "Lớp", "Phách"));
+            "Kỳ thi", "Môn", "SBD", "Họ tên", "Lớp", "Số phách"));
         for (int g = 1; g <= maxGraders; g++) {
             String prefix = "GK" + g + "_";
             headers.add(prefix + "Tổng");

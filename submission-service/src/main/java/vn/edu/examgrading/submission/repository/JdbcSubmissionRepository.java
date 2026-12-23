@@ -185,6 +185,13 @@ public class JdbcSubmissionRepository implements SubmissionRepository {
             templateId, submissionId);
     }
 
+    @Override
+    public int updateExamVariant(UUID submissionId, String examVariant) {
+        return jdbcTemplate.update(
+            "UPDATE submission SET exam_variant = ?, version = version + 1, updated_at = now() WHERE submission_id = ?",
+            examVariant, submissionId);
+    }
+
     private RowMapper<Submission> submissionRowMapper() {
         return (ResultSet rs, int rowNum) -> new Submission(
             rs.getObject("submission_id", UUID.class),

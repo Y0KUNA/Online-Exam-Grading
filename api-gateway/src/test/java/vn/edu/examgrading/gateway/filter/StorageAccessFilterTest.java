@@ -15,6 +15,14 @@ import reactor.core.publisher.Mono;
 class StorageAccessFilterTest {
     private final StorageAccessFilter filter = new StorageAccessFilter(50L);
 
+    @Test
+    void allowsSignedImportedVariantRubric() {
+        String path = "/storage/rubrics/exams/123e4567-e89b-12d3-a456-426614174000/variants/100/v1/rubric.pdf?X-Amz-Signature=ok";
+        var response = exchange(MockServerHttpRequest.get(path).build());
+        filter.filter(response, ignored -> Mono.empty()).block();
+        assertEquals(null, response.getResponse().getStatusCode());
+    }
+
     @Test void unknownBucketIsNotFound() {
         var exchange = exchange(MockServerHttpRequest.get("/storage/other-bucket/file.pdf").build());
         filter.filter(exchange, ignored -> Mono.empty()).block();

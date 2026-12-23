@@ -89,6 +89,11 @@ export default function WorkspaceApp() {
     (submission) =>
       !selectedExam?.examId || submission.examId === selectedExam.examId,
   );
+  const gradingSubmissionBlocked = visibleSubmissions.some(
+    (submission) =>
+      submission.submissionId === gradingAssignment?.submissionId &&
+      submission.status === "REVIEW_REQUIRED",
+  );
   const noExamView = (
     <>
       <Header crumb="DỮ LIỆU KỲ THI" title="Chưa có kỳ thi" />
@@ -174,6 +179,9 @@ export default function WorkspaceApp() {
         grading={
           <Grading
             assignment={gradingAssignment}
+            submissionStatus={visibleSubmissions.find(
+              (submission) => submission.submissionId === gradingAssignment?.submissionId,
+            )?.status ?? gradingAssignment?.status}
             back={() => {
               setGradingToolbar({
                 disabled: false,
@@ -264,27 +272,26 @@ export default function WorkspaceApp() {
             </button>
             <button
               onClick={() => gradingActionRef.current.saveDraft?.()}
-              disabled={gradingToolbar.disabled}
+              disabled={gradingToolbar.disabled || gradingSubmissionBlocked}
             >
               ▣ Lưu nháp
             </button>
             <button
               className="complete"
               onClick={() => gradingActionRef.current.complete?.()}
-              disabled={gradingToolbar.disabled}
+              disabled={gradingToolbar.disabled || gradingSubmissionBlocked}
             >
               {gradingToolbar.completed
                 ? "✓ Đã hoàn thành"
                 : "✓ Hoàn thành lượt chấm"}
             </button>
-            {gradingToolbar.canReport && (
-              <button
-                className="report"
-                onClick={() => gradingActionRef.current.report?.()}
-              >
-                ⚑ Báo cáo vấn đề
-              </button>
-            )}
+            <button
+              className="report"
+              onClick={() => gradingActionRef.current.report?.()}
+              disabled={gradingToolbar.completed || gradingSubmissionBlocked}
+            >
+              ⚑ Báo cáo vấn đề
+            </button>
           </div>
         )}
         {role === "council" && page === "decision" && (

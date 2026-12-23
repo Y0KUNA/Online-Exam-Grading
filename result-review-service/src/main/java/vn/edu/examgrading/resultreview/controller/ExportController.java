@@ -48,7 +48,7 @@ public class ExportController {
         if ("xlsx".equals(formatLower)) {
             return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                    "attachment; filename=results-" + examId + ".xlsx")
+                    "attachment; filename=ket-qua.xlsx")
                 .contentType(MediaType.parseMediaType(
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .cacheControl(CacheControl.noStore())
@@ -56,7 +56,7 @@ public class ExportController {
         }
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION,
-                "attachment; filename=results-" + examId + ".csv")
+                "attachment; filename=ket-qua.csv")
             .contentType(MediaType.parseMediaType("text/csv; charset=utf-8"))
             .cacheControl(CacheControl.noStore())
             .body(exportService.toCsv(table));

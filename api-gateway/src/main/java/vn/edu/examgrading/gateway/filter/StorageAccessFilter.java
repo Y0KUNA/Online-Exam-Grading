@@ -32,7 +32,8 @@ public final class StorageAccessFilter implements WebFilter, Ordered {
             + "/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/v[1-9][0-9]*\\.pdf");
     private static final Pattern RUBRIC_OBJECT = Pattern.compile(
         "/storage/rubrics/exams/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-            + "/rubrics/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.pdf");
+            + "(?:/rubrics/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.pdf"
+            + "|/variants/[A-Za-z0-9_-]{1,80}/v[1-9][0-9]*/rubric\\.pdf)");
     private static final Set<String> ALLOWED_SIGNED_QUERY_KEYS = Set.of(
         "x-amz-algorithm", "x-amz-credential", "x-amz-date", "x-amz-expires", "x-amz-signedheaders",
         "x-amz-signature", "response-content-type", "response-content-disposition");
@@ -164,7 +165,7 @@ public final class StorageAccessFilter implements WebFilter, Ordered {
         headers.setAccessControlAllowOrigin(origin);
         headers.add(HttpHeaders.VARY, HttpHeaders.ORIGIN);
         headers.setAccessControlAllowMethods(java.util.List.of(HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT,
-            HttpMethod.DELETE, HttpMethod.OPTIONS));
+            HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.OPTIONS));
         headers.setAccessControlAllowHeaders(java.util.List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE,
             "Idempotency-Key", "X-Request-Id"));
         headers.setAccessControlExposeHeaders(java.util.List.of("X-Request-Id", HttpHeaders.ETAG));

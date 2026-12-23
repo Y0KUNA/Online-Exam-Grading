@@ -24,6 +24,9 @@ public class AssignmentRepository {
     public void insertBulkAssignment(UUID assignmentId, UUID examId, UUID submissionId, UUID graderId) {
         jdbc.update("insert into grading_assignment(assignment_id,exam_id,submission_id,grader_id,status) values(?,?,?,?, 'ASSIGNED')", assignmentId, examId, submissionId, graderId);
     }
+    public void setVariant(UUID assignmentId, UUID variantId) {
+        jdbc.update("update grading_assignment set variant_id=? where assignment_id=?", variantId, assignmentId);
+    }
 
     /**
      * Reuse cancelled initial-grading work for the same paper and grader. The

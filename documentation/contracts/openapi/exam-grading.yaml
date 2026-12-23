@@ -4,6 +4,23 @@ info:
   version: 0.1.0
   description: Internal endpoints for Exam & Grading service. Not exposed through Gateway.
 paths:
+  /api/v1/exams/{examId}/variants/import/preview:
+    post:
+      summary: Validate a folder containing structure.xlsx and per-variant rubric PDFs without persistence
+      responses:
+        '200': { description: '{valid,errors,variants:[{examVariant,totalScore,questions,pdfPresent}]}' }
+        '422': { description: Invalid multipart request }
+  /api/v1/exams/{examId}/variants/import:
+    post:
+      summary: Import validated, versioned exam variants
+      responses:
+        '201': { description: '{imported:[{variantId,examVariant,version,totalScore}]}' }
+        '422': { description: No data is stored when the folder is invalid }
+  /api/v1/exams/{examId}/variants/{variantId}:
+    get:
+      summary: View an imported variant's immutable question tree and marking-guide access URL
+      responses:
+        '200': { description: '{variantId,variantCode,totalScore,questions,rubricPdfAccessUrl}' }
   /internal/v1/grading/submissions/{submissionId}/grading-snapshot:
     get:
       summary: Full grading snapshot for §9.1 evaluation

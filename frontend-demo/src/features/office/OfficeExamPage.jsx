@@ -20,6 +20,12 @@ export default function OfficeExam({
 }) {
   const [uploadedCandidates, setUploadedCandidates] = useState({});
   const [uploadingCandidateId, setUploadingCandidateId] = useState(null);
+  const [bulkUpload, setBulkUpload] = useState({
+    uploading: false,
+    current: 0,
+    total: 0,
+    message: "",
+  });
   const [retryingSubmissionId, setRetryingSubmissionId] = useState(null);
   const [candidates, setCandidates] = useState([]);
   const [bindings, setBindings] = useState([]);
@@ -27,6 +33,9 @@ export default function OfficeExam({
   const [candidatesLoading, setCandidatesLoading] = useState(true);
   const [remarkingSubmission, setRemarkingSubmission] = useState(null);
   const [replacingSubmission, setReplacingSubmission] = useState(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   useEffect(() => {
     const aborter = new AbortController();
     setCandidatesLoading(true);
@@ -104,6 +113,7 @@ export default function OfficeExam({
         : Number(result.finalScore).toFixed(2);
     return [
       candidate.candidateNumber,
+      submission?.pseudonym ?? submission?.pseudonymValue ?? "—",
       candidate.fullName,
       candidate.className ?? "—",
       submission?.updatedAt
@@ -119,6 +129,127 @@ export default function OfficeExam({
       score,
     ];
   });
+  const normalizedSearch = search.trim().toLocaleLowerCase("vi-VN");
+  const visibleRows = rows
+    .filter((row) =>
+      !normalizedSearch ||
+      row.some((value) =>
+        String(value).toLocaleLowerCase("vi-VN").includes(normalizedSearch),
+      ),
+    )
+    .sort((left, right) => Number(right[6] !== "—") - Number(left[6] !== "—"));
+  const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const firstRow = (currentPage - 1) * pageSize;
+  const pagedRows = visibleRows.slice(firstRow, firstRow + pageSize);
+
+  async function handleBulkUpload(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+
+    if (files.length === 0) {
+      return;
+    }
+
+    if (!exam.templateId) {
+      setCandidateError("Hãy chọn mẫu giấy thi trong Thiết lập trước khi tải bài.");
+      return;
+    }
+
+    const candidatesByNumber = new Map();
+    candidates.forEach((candidate) => {
+      const candidateNumber = String(candidate.candidateNumber).trim();
+      candidatesByNumber.set(candidateNumber, candidate);
+    });
+
+    const existingCandidateIds = new Set();
+    bindings.forEach((binding) => {
+      existingCandidateIds.add(binding.candidateId);
+    });
+
+    const uploadItems = [];
+    const skippedFiles = [];
+
+    files.forEach((file) => {
+      const fileNameWithoutExtension = file.name.replace(/\.pdf$/i, "").trim();
+      const candidate = candidatesByNumber.get(fileNameWithoutExtension);
+
+      if (!candidate) {
+        skippedFiles.push(`${file.name}: không tìm thấy số báo danh tương ứng`);
+        return;
+      }
+
+      if (existingCandidateIds.has(candidate.candidateId)) {
+        skippedFiles.push(`${file.name}: thí sinh này đã có bài nộp`);
+        return;
+      }
+
+      uploadItems.push({ file, candidate });
+    });
+
+    if (uploadItems.length === 0) {
+      setCandidateError(skippedFiles.join(". "));
+      return;
+    }
+
+    const failedFiles = [];
+    setCandidateError("");
+    setBulkUpload({
+      uploading: true,
+      current: 0,
+      total: uploadItems.length,
+      message: "Đang chuẩn bị tải bài…",
+    });
+
+    for (let index = 0; index < uploadItems.length; index += 1) {
+      const item = uploadItems[index];
+
+      setBulkUpload({
+        uploading: true,
+        current: index + 1,
+        total: uploadItems.length,
+        message: `Đang tải ${item.file.name}`,
+      });
+
+      try {
+        await examApi.uploadSubmission(exam, item.candidate, item.file, {
+          templateId: exam.templateId,
+        });
+
+        setUploadedCandidates((current) => ({
+          ...current,
+          [item.candidate.candidateNumber]: true,
+        }));
+      } catch (cause) {
+        failedFiles.push(`${item.file.name}: ${cause.message || "không thể tải lên"}`);
+      }
+    }
+
+    const successCount = uploadItems.length - failedFiles.length;
+    const messages = [`Đã tải ${successCount}/${uploadItems.length} bài.`];
+
+    if (skippedFiles.length > 0) {
+      messages.push(`Bỏ qua: ${skippedFiles.join(". ")}.`);
+    }
+
+    if (failedFiles.length > 0) {
+      messages.push(`Lỗi: ${failedFiles.join(". ")}.`);
+    }
+
+    setBulkUpload({
+      uploading: false,
+      current: uploadItems.length,
+      total: uploadItems.length,
+      message: messages.join(" "),
+    });
+
+    if (failedFiles.length > 0) {
+      setCandidateError(messages.join(" "));
+    }
+
+    refresh();
+  }
+
   return (
     <>
       <Header crumb="PHÒNG KHẢO THÍ / KỲ THI" title={exam.name}>
@@ -149,18 +280,57 @@ export default function OfficeExam({
                 ·{" "}
                 {!exam.templateId
                   ? "Hãy chọn mẫu giấy thi trong Thiết lập trước khi tải bài."
-                  : "Chọn tệp PDF ở đúng dòng thí sinh"}
+                  : ""}
               </p>
             </div>
+            <label className="upload-btn">
+              ⇧ {bulkUpload.uploading ? "Đang tải hàng loạt…" : "Tải nhiều bài thi"}
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                multiple
+                disabled={
+                  candidatesLoading ||
+                  bulkUpload.uploading ||
+                  !exam.templateId
+                }
+                onChange={handleBulkUpload}
+              />
+            </label>
           </div>
+          
+          {bulkUpload.message && (
+            <p className={bulkUpload.uploading ? "api-state" : "success"}>
+              {bulkUpload.message}
+              {bulkUpload.uploading && ` (${bulkUpload.current}/${bulkUpload.total})`}
+            </p>
+          )}
           {candidateError && (
             <p className="form-error">
               Không thể tải danh sách thí sinh: {candidateError}
             </p>
           )}
+          <div className="table-tools">
+            <label className="table-search">
+              <span>Tìm kiếm</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="SBD, tên, lớp, trạng thái hoặc vấn đề"
+              />
+            </label>
+            <span className="table-summary">
+              {visibleRows.length} thí sinh{visibleRows.length !== rows.length ? ` / ${rows.length}` : ""}
+            </span>
+          </div>
           <Table
             headers={[
               "Số báo danh",
+              "Số phách",
               "Thí sinh",
               "Lớp",
               "Thời điểm nộp",
@@ -169,9 +339,9 @@ export default function OfficeExam({
               "Điểm",
               "",
             ]}
-            rows={rows}
-            statusAt={4}
-            issueAt={5}
+            rows={pagedRows}
+            statusAt={5}
+            issueAt={6}
             action={(row) => {
               const candidate = candidates.find(
                 (item) => item.candidateNumber === row[0],
@@ -218,7 +388,7 @@ export default function OfficeExam({
                     {canReplaceFile && (
                       <Button
                         onClick={() =>
-                          setReplacingSubmission({ submission, review })
+                          setReplacingSubmission({ submission, review, candidate })
                         }
                       >
                         Thay bản scan
@@ -363,11 +533,30 @@ export default function OfficeExam({
               );
             }}
           />
+          {!visibleRows.length && rows.length > 0 && (
+            <p className="empty-state">Không tìm thấy thí sinh phù hợp.</p>
+          )}
+          {visibleRows.length > pageSize && (
+            <div className="pagination" aria-label="Phân trang thí sinh">
+              <span>
+                {firstRow + 1}–{Math.min(firstRow + pageSize, visibleRows.length)} / {visibleRows.length}
+              </span>
+              <div>
+                <Button className="secondary" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>
+                  ← Trước
+                </Button>
+                <span>Trang {currentPage}/{totalPages}</span>
+                <Button className="secondary" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>
+                  Sau →
+                </Button>
+              </div>
+            </div>
+          )}
         </section>
         <div className="actions bottom">
           <Button
             className="secondary"
-            onClick={() => exportResults(exam.examId)}
+            onClick={() => exportResults(exam)}
           >
             ⇩ Xuất kết quả kỳ thi
           </Button>
@@ -385,6 +574,7 @@ export default function OfficeExam({
         <ReplaceScanModal
           submission={replacingSubmission.submission}
           review={replacingSubmission.review}
+          candidate={replacingSubmission.candidate}
           close={() => setReplacingSubmission(null)}
           refresh={refresh}
         />

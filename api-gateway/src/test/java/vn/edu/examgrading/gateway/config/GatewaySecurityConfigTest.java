@@ -17,8 +17,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Role-matrix test for {@link GatewaySecurityConfig} (TICKET 06): the public
- * anonymous exam-level submission lists are visible to Council, while detailed
- * submission data remains EXAM_OFFICE-only.
+ * anonymous exam-level submission lists and status streams are available to
+ * their designated roles, while detailed submission data remains EXAM_OFFICE-only.
  */
 @WebFluxTest(GatewaySecurityConfig.class)
 @Import(GatewaySecurityConfig.class)
@@ -94,12 +94,12 @@ class GatewaySecurityConfigTest {
     }
 
     @Test
-    void councilCanReadAnonymousExamSubmissionList_andEvents() {
+    void councilCanReadAnonymousExamSubmissionList_andAuthorizedRolesCanReadEvents() {
         String base = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/submissions";
         get(base, "GRADER").exchange().expectStatus().isForbidden();
         get(base, "COUNCIL").exchange().expectStatus().isNotFound();
         get(base, "EXAM_OFFICE").exchange().expectStatus().isNotFound();
-        get(base + "/events", "GRADER").exchange().expectStatus().isForbidden();
+        get(base + "/events", "GRADER").exchange().expectStatus().isNotFound();
         get(base + "/events", "COUNCIL").exchange().expectStatus().isNotFound();
         get(base + "/events", "EXAM_OFFICE").exchange().expectStatus().isNotFound();
     }
@@ -113,6 +113,14 @@ class GatewaySecurityConfigTest {
         stubJwt("EXAM_OFFICE");
         webClient.post().uri(uri).header(HttpHeaders.AUTHORIZATION, "Bearer token")
             .exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void assignmentRosterIsCouncilOnly() {
+        String uri = "/api/v1/exams/" + java.util.UUID.randomUUID() + "/assignments";
+        get(uri, "COUNCIL").exchange().expectStatus().isNotFound();
+        get(uri, "EXAM_OFFICE").exchange().expectStatus().isForbidden();
+        get(uri, "GRADER").exchange().expectStatus().isForbidden();
     }
 
     @Test

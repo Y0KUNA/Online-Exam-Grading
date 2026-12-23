@@ -11,11 +11,33 @@ const toWorkspaceRole = (apiRole) => ({
   EXAM_OFFICE: "office",
 }[apiRole] ?? null);
 
+const exportFileName = (exam) => {
+  const safeName = Array.from(String(exam?.name ?? "ky-thi"))
+    .filter((character) => character.charCodeAt(0) >= 32)
+    .join("")
+    .replace(/[<>:"/\\|?*]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() || "ky-thi";
+  const date = new Date(exam?.examTime);
+  if (Number.isNaN(date.getTime())) return `ket-qua-${safeName}.xlsx`;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date).reduce((values, part) => ({ ...values, [part.type]: part.value }), {});
+  return `ket-qua-${safeName}-${parts.year}-${parts.month}-${parts.day}_${parts.hour}-${parts.minute}.xlsx`;
+};
+
 const getTokenRole = (token) => JSON.parse(
   atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
 ).role;
 
 const toItems = (payload) => Array.isArray(payload) ? payload : payload?.items ?? payload?.content ?? [];
+
+// FINALIZED is the terminal state after a completed paper is locked. It must
+// remain part of the "đã chấm" total shown on exam cards.
+const hasCompletedGrading = (submission) =>
+  ["COMPLETED", "FINALIZED"].includes(submission.status);
 
 const listAllSubmissions = async (examId, options = {}) => {
   const items = [];
@@ -102,7 +124,9 @@ export default function useExamWorkspace() {
           return {
             ...exam,
             submittedCount: papers.length,
-            gradedCount: papers.filter((paper) => paper.status === "COMPLETED").length,
+            // A grader completes an assignment, while the submission itself can
+            // remain GRADING until every assigned grader has finished.
+            gradedCount: papers.filter((paper) => paper.assignmentStatus === "COMPLETED").length,
             reviewCount: 0,
           };
         }).filter((exam) => exam.submittedCount > 0);
@@ -121,7 +145,7 @@ export default function useExamWorkspace() {
           return {
             ...exam,
             submittedCount: submissionItems.length,
-            gradedCount: submissionItems.filter((item) => item.status === "COMPLETED").length,
+            gradedCount: submissionItems.filter(hasCompletedGrading).length,
             reviewCount: reviewItems.filter((item) => item.status !== "RESOLVED").length,
           };
         }));
@@ -141,7 +165,7 @@ export default function useExamWorkspace() {
           ...exam,
           candidateCount: candidates?.length ?? exam.candidateCount ?? 0,
           submittedCount: submissionItems.length,
-          gradedCount: submissionItems.filter((item) => item.status === "COMPLETED").length,
+          gradedCount: submissionItems.filter(hasCompletedGrading).length,
           reviewCount: reviewItems.filter((item) => item.status !== "RESOLVED").length,
         };
       }));
@@ -215,14 +239,15 @@ export default function useExamWorkspace() {
     return () => aborter.abort();
   }, [selectedExamId, revision, role, user?.userId]);
 
-  // Keep office and council projections current while workers and grading workflows change a submission.
+  // Keep every role's projection current while workers and grading workflows change a submission.
   // The REST reload is intentional: it prevents an old replayed SSE event from
   // overwriting the current submission projection in local state.
   useEffect(() => {
-    if (!authToken || !["office", "council"].includes(role) || !selectedExamId) return undefined;
+    if (!authToken || !["office", "council", "grader"].includes(role) || !selectedExamId) return undefined;
     const aborter = new AbortController();
     let reconnectTimer;
     let refreshTimer;
+    let fallbackTimer;
     let lastEventId = submissionEventId.current.get(selectedExamId);
 
     const scheduleRefresh = () => {
@@ -240,6 +265,13 @@ export default function useExamWorkspace() {
               lastEventId = event.id;
               submissionEventId.current.set(selectedExamId, event.id);
             }
+            // Update the row first, then reload the authoritative role-specific
+            // projection. A paper reported for review becomes unavailable at once.
+            setSubmissions((items) => items.map((item) =>
+              item.submissionId === event.submissionId
+                ? { ...item, status: event.status }
+                : item,
+            ));
             scheduleRefresh();
           },
         });
@@ -251,11 +283,17 @@ export default function useExamWorkspace() {
     // SSE only carries changes made after the connection is established. Reload
     // the REST projection once so statuses changed before subscribing are shown.
     scheduleRefresh();
+    // Submission status is also read through the assignment REST projection.
+    // This covers a server restart or a dropped stream that has no event to replay.
+    if (role === "grader") {
+      fallbackTimer = setInterval(() => setRevision((value) => value + 1), 15_000);
+    }
     connect();
     return () => {
       aborter.abort();
       clearTimeout(reconnectTimer);
       clearTimeout(refreshTimer);
+      clearInterval(fallbackTimer);
     };
   }, [authToken, role, selectedExamId]);
 
@@ -286,15 +324,15 @@ export default function useExamWorkspace() {
     return rosterFile ? examApi.importRoster(created.examId, rosterFile) : null;
   };
 
-  const exportResults = async (examId) => {
+  const exportResults = async (exam) => {
     try {
-      const file = await examApi.exportResults(examId);
+      const file = await examApi.exportResults(exam.examId);
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `ket-qua-${examId}.xlsx`;
+      link.download = exportFileName(exam);
       link.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (cause) { setApiError(cause.message); }
   };
 

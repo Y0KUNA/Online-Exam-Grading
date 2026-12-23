@@ -148,9 +148,14 @@ public class SubmissionUploadServiceImpl implements SubmissionService {
         String objectKey = ObjectKeyFactory.of(examId, submissionId, 1,
                 request.examName(), request.examTime(), request.subject(), request.candidateName());
         Instant uploadExpiresAt = Instant.now(clock).plus(uploadTtl);
+        String rosterVariant = identityClient.candidateVariant(examId, request.candidateId(), authorization);
+        String examVariant = rosterVariant == null || rosterVariant.isBlank()
+            ? (request.examVariant() == null || request.examVariant().isBlank() ? null : request.examVariant().trim())
+            : rosterVariant;
         submissionRepo.insertUploading(submissionId, examId, request.templateId(),
             uploadExpiresAt, declared, objectKey,
-            request.examVariant() == null || request.examVariant().isBlank() ? null : request.examVariant().trim());
+            examVariant);
+        log.info("Submission variant resolved: submissionId={}, examId={}, examVariant={}", submissionId, examId, examVariant);
 
         // Gọi Identity submission-bindings; lỗi 409 → rollback
         try {
@@ -908,11 +913,32 @@ public class SubmissionUploadServiceImpl implements SubmissionService {
             resultClient.resolveReplaceReview(submissionId);
         }
 
+        // The original upload captures the roster's paper code, but a scan can
+        // be replaced after the office corrects that roster entry. Re-read it
+        // here instead of keeping a stale code. If Identity is temporarily
+        // unavailable, retain the current code as a safe fallback; processing
+        // the replacement must not silently assign an arbitrary variant.
+        String resolvedVariant = submission.examVariant();
+        try {
+            SubmissionIdentity identity = identityClient.getSubmissionIdentity(submissionId);
+            String rosterVariant = identityClient.candidateVariant(
+                submission.examId(), identity.candidateId(), null);
+            if (rosterVariant != null && !rosterVariant.isBlank()) {
+                resolvedVariant = rosterVariant.trim();
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not refresh exam variant for replacement; preserving current value: submissionId={}",
+                submissionId);
+        }
+
         // (2) Một transaction: version ORIGINAL current mới + status + job marker.
         examFileRepo.clearCurrent(submissionId);
         examFileRepo.insertOriginalVersion(UUID.randomUUID(), submissionId,
             replacement.version(), actualSize, replacement.objectKey());
         submissionRepo.updateFileSizeBytes(submissionId, actualSize);
+        if (!java.util.Objects.equals(submission.examVariant(), resolvedVariant)) {
+            submissionRepo.updateExamVariant(submissionId, resolvedVariant);
+        }
         int moved = submissionRepo.completeReplacement(submissionId, replacement.version());
         if (moved == 0) {
             // Status bị race đi (vd. complete song song) — không có gì commit.
@@ -937,7 +963,7 @@ public class SubmissionUploadServiceImpl implements SubmissionService {
             false, 0, UUID.randomUUID());
         rabbitTemplate.convertAndSend("submission.processing", "validate", validateMessage);
 
-        return replacementResult(submissionId, replacement.version());
+        return replacementResult(submissionId, replacement.version(), resolvedVariant);
     }
 
     @Override
@@ -953,10 +979,15 @@ public class SubmissionUploadServiceImpl implements SubmissionService {
     }
 
     private Map<String, Object> replacementResult(UUID submissionId, int version) {
+        return replacementResult(submissionId, version, null);
+    }
+
+    private Map<String, Object> replacementResult(UUID submissionId, int version, String examVariant) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("submissionId", submissionId);
         result.put("status", SubmissionStatus.UPLOADED.name());
         result.put("version", version);
+        if (examVariant != null) result.put("examVariant", examVariant);
         return result;
     }
 

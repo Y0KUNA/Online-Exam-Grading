@@ -3,6 +3,7 @@ import Button from "../../components/Button";
 import Table from "../../components/Table";
 import Header from "../../components/workspace/Header";
 import { AssignmentModal, RegradeAssignmentModal, ReviewDecisionModal } from "../office/OfficeDialogs";
+import CouncilAssignmentModal from "./CouncilAssignmentModal";
 import CouncilExamConfigModal from "./CouncilExamConfigModal";
 
 export default function CouncilExam({ exam, submissions, reviews, back, grade, refresh }) {
@@ -10,6 +11,10 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
   const [regradeReview, setRegradeReview] = useState(null);
   const [reviewDecision, setReviewDecision] = useState(null);
   const [viewingConfig, setViewingConfig] = useState(false);
+  const [viewingAssignments, setViewingAssignments] = useState(false);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   const scoreText = (score) =>
     score === null || score === undefined ? "—" : Number(score).toFixed(2);
   const graderCount = exam.crossGradingEnabled
@@ -88,6 +93,7 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
       requiresScoreResolution,
       isOpenReview,
       canAssignRegrade,
+      hasIssue: issue !== "—",
       values: [
         label,
         ...Array.from({ length: graderCount }, (_, index) =>
@@ -102,6 +108,18 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
   const pendingReviewCount = rows.filter((row) =>
     ["OPEN", "ACTION_AUTHORIZED"].includes(row.review?.status),
   ).length;
+  const normalizedSearch = search.trim().toLocaleLowerCase("vi-VN");
+  const visibleRows = rows
+    .filter((row) =>
+      !normalizedSearch ||
+      [row.values[0], row.values[graderCount + 1], row.values[graderCount + 2]]
+        .some((value) => String(value).toLocaleLowerCase("vi-VN").includes(normalizedSearch)),
+    )
+    .sort((left, right) => Number(right.hasIssue) - Number(left.hasIssue));
+  const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const firstRow = (currentPage - 1) * pageSize;
+  const pagedRows = visibleRows.slice(firstRow, firstRow + pageSize);
   return (
     <>
       <Header crumb="HỘI ĐỒNG / KỲ THI" title="Kết quả chấm & rà soát">
@@ -110,6 +128,9 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
         </Button>
         <Button className="secondary" onClick={() => setViewingConfig(true)}>
           Xem cấu hình
+        </Button>
+        <Button className="secondary" onClick={() => setViewingAssignments(true)}>
+          Xem phân công
         </Button>
       </Header>
       <main className="content">
@@ -132,6 +153,23 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
               <Button onClick={() => setAssigning(true)}>Phân công chấm</Button>
             </div>
           </div>
+          <div className="table-tools">
+            <label className="table-search">
+              <span>Tìm kiếm</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="Số phách, trạng thái hoặc vấn đề"
+              />
+            </label>
+            <span className="table-summary">
+              {visibleRows.length} bài{visibleRows.length !== rows.length ? ` / ${rows.length}` : ""}
+            </span>
+          </div>
           <Table
             headers={[
               "Số phách",
@@ -144,16 +182,16 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
               "Vấn đề",
               "",
             ]}
-            rows={rows.map((row) => row.values)}
+            rows={pagedRows.map((row) => row.values)}
             statusAt={graderCount + 2}
             issueAt={graderCount + 3}
             action={(_, index) =>
-              rows[index].isOpenReview ? (
-                <Button onClick={() => setReviewDecision(rows[index].review)}>
+              pagedRows[index].isOpenReview ? (
+                <Button onClick={() => setReviewDecision(pagedRows[index].review)}>
                   Xử lý review
                 </Button>
-              ) : rows[index].canAssignRegrade ? (
-                <Button onClick={() => setRegradeReview(rows[index].review)}>
+              ) : pagedRows[index].canAssignRegrade ? (
+                <Button onClick={() => setRegradeReview(pagedRows[index].review)}>
                   Phân công phúc khảo
                 </Button>
               ) : (
@@ -163,6 +201,33 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
           />
           {!rows.length && (
             <p className="empty-state">Chưa có bài thi nào trong kỳ thi này.</p>
+          )}
+          {!!rows.length && !visibleRows.length && (
+            <p className="empty-state">Không tìm thấy bài thi phù hợp.</p>
+          )}
+          {visibleRows.length > pageSize && (
+            <div className="pagination" aria-label="Phân trang bài thi">
+              <span>
+                {firstRow + 1}–{Math.min(firstRow + pageSize, visibleRows.length)} / {visibleRows.length}
+              </span>
+              <div>
+                <Button
+                  className="secondary"
+                  disabled={currentPage === 1}
+                  onClick={() => setPage(currentPage - 1)}
+                >
+                  ← Trước
+                </Button>
+                <span>Trang {currentPage}/{totalPages}</span>
+                <Button
+                  className="secondary"
+                  disabled={currentPage === totalPages}
+                  onClick={() => setPage(currentPage + 1)}
+                >
+                  Sau →
+                </Button>
+              </div>
+            </div>
           )}
         </section>
       </main>
@@ -200,6 +265,12 @@ export default function CouncilExam({ exam, submissions, reviews, back, grade, r
         <CouncilExamConfigModal
           exam={exam}
           close={() => setViewingConfig(false)}
+        />
+      )}
+      {viewingAssignments && (
+        <CouncilAssignmentModal
+          examId={exam.examId}
+          close={() => setViewingAssignments(false)}
         />
       )}
     </>

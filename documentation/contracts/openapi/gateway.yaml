@@ -150,12 +150,12 @@ paths:
   /api/v1/exams/{examId}/submissions/events:
     parameters: [{ name: examId, in: path, required: true, schema: { type: string, format: uuid } }]
     get:
-      summary: SSE stream of submission-status events for an exam (EXAM_OFFICE only)
+      summary: SSE stream of submission-status events for an exam (EXAM_OFFICE, COUNCIL, GRADER)
       description: 'text/event-stream; event `submission-status` data {submissionId,status,progress,updatedAt}; id = event sequence; supports Last-Event-ID; heartbeat ~15s.'
       responses:
         '200': { description: SSE stream }
         '400': { description: Invalid Last-Event-ID }
-        '403': { description: Role is not EXAM_OFFICE }
+        '403': { description: Role is not EXAM_OFFICE, COUNCIL, or GRADER }
   /api/v1/submissions/{submissionId}/files:
     parameters: [{ name: submissionId, in: path, required: true, schema: { type: string, format: uuid } }]
     get:

@@ -176,6 +176,25 @@ function RubricStructureEditor({ examId, action }) {
     </section>
   );
 }
+function VariantQuestions({ items }) {
+  if (!items.length) return <p className="empty-state">Chưa có câu hỏi.</p>;
+  return (
+    <ol className="council-question-list">
+      {items.map((item) => (
+        <li key={item.questionId}>
+          <div>
+            <b>{item.itemCode}</b>
+            <small>{Number(item.maxScore ?? 0).toFixed(2)} điểm</small>
+          </div>
+          {item.children?.length > 0 && (
+            <VariantQuestions items={item.children} />
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function SetupExam({
   examId,
   initialTemplateId,
@@ -193,6 +212,12 @@ function SetupExam({
   const [uploadingRubric, setUploadingRubric] = useState(false);
   const [activatingRubric, setActivatingRubric] = useState("");
   const [activatingExam, setActivatingExam] = useState(false);
+  const [variantFiles, setVariantFiles] = useState([]);
+  const [variantPreview, setVariantPreview] = useState(null);
+  const [importingVariants, setImportingVariants] = useState(false);
+  const [variants, setVariants] = useState([]);
+  const [selectedVariant, setSelectedVariant] = useState(null);
+  const [loadingVariant, setLoadingVariant] = useState("");
   const action = async (work, ok) => {
     setError("");
     try {
@@ -236,6 +261,26 @@ function SetupExam({
       cancelled = true;
     };
   }, [examId]);
+  const loadVariants = async () => {
+    const items = await examApi.listVariants(examId);
+    setVariants(Array.isArray(items) ? items : []);
+  };
+  useEffect(() => {
+    loadVariants().catch((cause) =>
+      setError(cause.message || "Không thể tải các mã đề."),
+    );
+  }, [examId]);
+  const showVariant = async (variantId) => {
+    setLoadingVariant(variantId);
+    setError("");
+    try {
+      setSelectedVariant(await examApi.variant(examId, variantId));
+    } catch (cause) {
+      setError(cause.message || "Không thể mở mã đề.");
+    } finally {
+      setLoadingVariant("");
+    }
+  };
   const uploadRubric = async (event) => {
     event.preventDefault();
     const file = new FormData(event.currentTarget).get("rubricPdf");
@@ -285,6 +330,54 @@ function SetupExam({
       setActivatingExam(false);
     }
   };
+  const previewVariants = async () => {
+    const all = Array.from(variantFiles);
+    const structure = all.find(
+      (file) => file.name.toLowerCase() === "structure.xlsx",
+    );
+    if (!structure) {
+      setError("Thư mục phải có structure.xlsx.");
+      return;
+    }
+    setError("");
+    try {
+      setVariantPreview(
+        await examApi.previewVariantFolder(
+          examId,
+          structure,
+          all.filter((file) => file !== structure),
+        ),
+      );
+    } catch (cause) {
+      setError(cause.message || "Không thể kiểm tra mã đề.");
+    }
+  };
+  const importVariants = async () => {
+    const all = Array.from(variantFiles);
+    const structure = all.find(
+      (file) => file.name.toLowerCase() === "structure.xlsx",
+    );
+    if (!structure || !variantPreview?.valid) return;
+    setImportingVariants(true);
+    setError("");
+    try {
+      await examApi.importVariantFolder(
+        examId,
+        structure,
+        all.filter((file) => file !== structure),
+      );
+      await loadVariants();
+      setMessage(
+        "Đã import các mã đề hợp lệ. Hướng dẫn chấm và cấu trúc bên dưới đã chuyển sang từng mã đề.",
+      );
+      setVariantPreview(null);
+      refresh();
+    } catch (cause) {
+      setError(cause.message || "Không thể import mã đề.");
+    } finally {
+      setImportingVariants(false);
+    }
+  };
   return (
     <Modal title="Thiết lập kỳ thi" close={close}>
       <div className="form">
@@ -332,6 +425,112 @@ function SetupExam({
           </form>
         </section>
         <section>
+          <b>Import nhiều mã đề</b>
+          <p>
+            Chọn thư mục chứa <code>structure.xlsx</code> và các PDF theo mã đề.
+            Hệ thống kiểm tra trước khi lưu.
+          </p>
+          <label className="upload">
+            <b>Thư mục hướng dẫn chấm</b>
+            <input
+              type="file"
+              webkitdirectory=""
+              directory=""
+              multiple
+              onChange={(event) => {
+                setVariantFiles(event.target.files);
+                setVariantPreview(null);
+                previewVariants();
+              }}
+            />
+          </label>
+          {/* <div className="actions">
+            <Button
+              type="button"
+              onClick={previewVariants}
+              disabled={!variantFiles.length}
+            >
+              Xem trước mã đề
+            </Button>
+          </div> */}
+          {variantPreview && (
+            <div className={variantPreview.valid ? "success" : "form-error"}>
+              {variantPreview.errors?.map((item) => (
+                <div key={item}>{item}</div>
+              ))}
+              {variantPreview.variants?.map((item) => (
+                <div key={item.examVariant}>
+                  Mã đề {item.examVariant}: {item.totalScore} điểm{" "}
+                  {item.pdfPresent ? "✓ PDF" : "✗ thiếu PDF"}
+                </div>
+              ))}
+              {variantPreview.valid && (
+                <Button
+                  type="button"
+                  onClick={importVariants}
+                  disabled={importingVariants}
+                >
+                  {importingVariants ? "Đang import…" : "Xác nhận import"}
+                </Button>
+              )}
+            </div>
+          )}
+          {variants.length > 0 && (
+            <>
+              <section className="rubric-pdf-picker">
+                <b>Chọn mã đề để xem hướng dẫn chấm và cấu trúc điểm</b>
+                {variants
+                  .filter((item) => !item.supersededAt)
+                  .map((item) => (
+                    <Button
+                      key={item.variantId}
+                      type="button"
+                      className={
+                        selectedVariant?.variantId === item.variantId
+                          ? ""
+                          : "secondary"
+                      }
+                      disabled={loadingVariant === item.variantId}
+                      onClick={() =>
+                        selectedVariant?.variantId === item.variantId
+                          ? setSelectedVariant(null)
+                          : showVariant(item.variantId)
+                      }
+                    >
+                      {loadingVariant === item.variantId
+                        ? "Đang mở…"
+                        : `Mã đề ${item.variantCode} · ${Number(item.totalScore).toFixed(2)} điểm`}
+                    </Button>
+                  ))}
+              </section>
+              {selectedVariant && (
+                <section className="rubric-variant-grid">
+                  <section className="council-resource-card">
+                    <h3>
+                      Hướng dẫn chấm · Mã đề {selectedVariant.variantCode}
+                    </h3>
+                    {selectedVariant.rubricPdfAccessUrl ? (
+                      <iframe
+                        title={`Hướng dẫn chấm mã đề ${selectedVariant.variantCode}`}
+                        src={selectedVariant.rubricPdfAccessUrl}
+                      />
+                    ) : (
+                      <p className="empty-state">Không thể tải PDF.</p>
+                    )}
+                  </section>
+                  <section className="council-resource-card">
+                    <h3>
+                      Cấu trúc câu hỏi ·{" "}
+                      {Number(selectedVariant.totalScore).toFixed(2)} điểm
+                    </h3>
+                    <VariantQuestions items={selectedVariant.questions ?? []} />
+                  </section>
+                </section>
+              )}
+            </>
+          )}
+        </section>
+        {/* <section>
           <b>Hướng dẫn chấm PDF</b>
           <form onSubmit={uploadRubric}>
             <label className="upload">
@@ -411,8 +610,8 @@ function SetupExam({
               <iframe title="PDF hướng dẫn chấm" src={rubricUrl} />
             </div>
           )}
-        </section>
-        <RubricStructureEditor examId={examId} action={action} />
+        </section> */}
+        {/* <RubricStructureEditor examId={examId} action={action} /> */}
         <section>
           <b>Import danh sách thí sinh (CSV)</b>
           <form
@@ -675,13 +874,14 @@ function ExamCard({ item, open, council = false }) {
 function AssignmentModal({ exam, submissions, close, refresh }) {
   const [graders, setGraders] = useState([]);
   const [graderIds, setGraderIds] = useState([]);
-  const [submissionIds, setSubmissionIds] = useState([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const ready = submissions.filter(
     (item) => item.status === "READY_FOR_GRADING",
   );
-  const required = exam.crossGradingEnabled ? Number(exam.graderCount ?? 2) : 1;
+  const gradersPerSubmission = exam.crossGradingEnabled
+    ? Number(exam.graderCount ?? 2)
+    : 1;
   useEffect(() => {
     const aborter = new AbortController();
     authApi
@@ -702,18 +902,21 @@ function AssignmentModal({ exam, submissions, close, refresh }) {
         : [...items, value],
     );
   const submit = async () => {
-    if (!submissionIds.length) {
-      setError("Hãy chọn ít nhất một bài đã sẵn sàng chấm.");
-      return;
-    }
-    if (graderIds.length !== required) {
-      setError(`Kỳ thi này yêu cầu chọn đúng ${required} giám khảo.`);
+    if (graderIds.length < gradersPerSubmission) {
+      setError(
+        exam.crossGradingEnabled
+          ? `Chấm chéo yêu cầu chọn ít nhất ${gradersPerSubmission} giám khảo.`
+          : "Hãy chọn ít nhất một giám khảo.",
+      );
       return;
     }
     setSaving(true);
     setError("");
     try {
-      await gradingApi.assign(exam.examId, { submissionIds, graderIds });
+      await gradingApi.assign(exam.examId, {
+        submissionIds: ready.map((item) => item.submissionId),
+        graderIds,
+      });
       refresh();
       close();
     } catch (cause) {
@@ -725,32 +928,26 @@ function AssignmentModal({ exam, submissions, close, refresh }) {
   return (
     <Modal title="Phân công chấm bài" close={close}>
       <div className="form assignment-form">
-        <p>Chọn bài đã ẩn danh và đúng số giám khảo theo cấu hình kỳ thi.</p>
+        <p>
+          Hệ thống sẽ tự phân công tất cả {ready.length} bài sẵn sàng chấm theo
+          vòng tròn giữa các giám khảo được chọn.
+          {exam.crossGradingEnabled &&
+            ` Mỗi bài sẽ có ${gradersPerSubmission} giám khảo khác nhau.`}
+        </p>
         <section>
-          <b>Bài sẵn sàng chấm ({ready.length})</b>
+          <b>Bài đủ điều kiện phân công ({ready.length})</b>
           {!ready.length ? (
             <p className="empty-state">
               Chưa có bài nào đạt trạng thái “Sẵn sàng chấm”.
             </p>
           ) : (
-            <div className="choice-list">
-              {ready.map((item) => (
-                <label key={item.submissionId}>
-                  <input
-                    type="checkbox"
-                    checked={submissionIds.includes(item.submissionId)}
-                    onChange={() => toggle(setSubmissionIds, item.submissionId)}
-                  />{" "}
-                  {item.pseudonym ?? item.submissionId}
-                </label>
-              ))}
-            </div>
+            <p className="empty-state">
+              Tất cả bài đủ điều kiện sẽ được hệ thống tự chia đều.
+            </p>
           )}
         </section>
         <section>
-          <b>
-            Giám khảo ({graderIds.length}/{required})
-          </b>
+          <b>Giám khảo đã chọn ({graderIds.length})</b>
           <div className="choice-list">
             {graders.map((grader) => (
               <label key={grader.userId}>
@@ -758,10 +955,6 @@ function AssignmentModal({ exam, submissions, close, refresh }) {
                   type="checkbox"
                   checked={graderIds.includes(grader.userId)}
                   onChange={() => toggle(setGraderIds, grader.userId)}
-                  disabled={
-                    !graderIds.includes(grader.userId) &&
-                    graderIds.length >= required
-                  }
                 />{" "}
                 {grader.fullName} <small>({grader.username})</small>
               </label>
@@ -882,11 +1075,21 @@ function RegradeAssignmentModal({ review, close, refresh }) {
     </Modal>
   );
 }
-function ReplaceScanModal({ submission, review, close, refresh }) {
+function ReplaceScanModal({ submission, review, candidate, close, refresh }) {
   const [file, setFile] = useState(null);
   const [reason, setReason] = useState("");
+  const [variants, setVariants] = useState([]);
+  const [examVariant, setExamVariant] = useState(candidate?.examVariant ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    const aborter = new AbortController();
+    examApi
+      .listVariants(submission.examId, { signal: aborter.signal })
+      .then((items) => setVariants(items.filter((item) => !item.supersededAt)))
+      .catch(() => setVariants([]));
+    return () => aborter.abort();
+  }, [submission.examId]);
   const submit = async (event) => {
     event.preventDefault();
     if (!(file instanceof File) || file.size === 0) {
@@ -908,6 +1111,15 @@ function ReplaceScanModal({ submission, review, close, refresh }) {
     setSaving(true);
     setError("");
     try {
+      if (candidate && examVariant !== (candidate.examVariant ?? "")) {
+        await examApi.updateCandidate(
+          submission.examId,
+          candidate.candidateId,
+          {
+            examVariant: examVariant || null,
+          },
+        );
+      }
       await examApi.replaceSubmissionFile(
         submission.submissionId,
         file,
@@ -930,6 +1142,26 @@ function ReplaceScanModal({ submission, review, close, refresh }) {
           Hội đồng. Bài sẽ được kiểm tra và ẩn danh lại trước khi phân công
           chấm.
         </p>
+        {variants.length > 0 && candidate && (
+          <label className="feedback">
+            Mã đề của bản scan thay thế
+            <select
+              value={examVariant}
+              onChange={(event) => setExamVariant(event.target.value)}
+            >
+              <option value="">Chưa xác định</option>
+              {variants.map((variant) => (
+                <option key={variant.variantId} value={variant.variantCode}>
+                  {variant.variantCode}
+                </option>
+              ))}
+            </select>
+            <small>
+              Nếu khác mã đề cũ, hệ thống sẽ cập nhật roster rồi lấy mã đề mới
+              khi hoàn tất thay bản scan.
+            </small>
+          </label>
+        )}
         <label className="upload">
           <b>{file?.name ?? "Chọn bản scan PDF mới"}</b>
           <input
@@ -1201,6 +1433,14 @@ function RemarkModal({ submission, close, opened }) {
   );
 }
 
-
-export { SetupExam, CreateModal, ExamCard, AssignmentModal, RegradeAssignmentModal, ReplaceScanModal, ReviewNotes, ReviewDecisionModal, RemarkModal };
-
+export {
+  SetupExam,
+  CreateModal,
+  ExamCard,
+  AssignmentModal,
+  RegradeAssignmentModal,
+  ReplaceScanModal,
+  ReviewNotes,
+  ReviewDecisionModal,
+  RemarkModal,
+};

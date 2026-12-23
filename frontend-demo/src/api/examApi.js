@@ -11,6 +11,18 @@ export const examApi = {
   replaceQuestionTree: (examId, items, options) => request(`/api/v1/exams/${examId}/questions/tree`, { ...options, method: "PUT", body: { items } }),
   createRubric: (examId, content, options) => request(`/api/v1/exams/${examId}/rubrics`, { ...options, method: "POST", body: { content } }),
   listRubrics: (examId, options) => request(`/api/v1/exams/${examId}/rubrics`, options),
+  listVariants: (examId, options) => request(`/api/v1/exams/${examId}/variants`, options),
+  variant: (examId, variantId, options) => request(`/api/v1/exams/${examId}/variants/${variantId}`, options),
+  previewVariantFolder: (examId, structure, pdfs, { token, signal } = {}) => {
+    const body = new FormData(); body.append("structure", structure, "structure.xlsx");
+    pdfs.forEach((file) => body.append("pdfs", file, file.name));
+    return fetch(`${API_BASE_URL}/api/v1/exams/${examId}/variants/import/preview`, { method: "POST", signal, headers: token || getStoredToken() ? { Authorization: `Bearer ${token ?? getStoredToken()}` } : {}, body }).then(async (response) => { const value = await response.json(); if (!response.ok) throw new ApiError(value.message ?? "Không thể kiểm tra thư mục", response.status, value); return value; });
+  },
+  importVariantFolder: (examId, structure, pdfs, { token, signal } = {}) => {
+    const body = new FormData(); body.append("structure", structure, "structure.xlsx");
+    pdfs.forEach((file) => body.append("pdfs", file, file.name));
+    return fetch(`${API_BASE_URL}/api/v1/exams/${examId}/variants/import`, { method: "POST", signal, headers: token || getStoredToken() ? { Authorization: `Bearer ${token ?? getStoredToken()}` } : {}, body }).then(async (response) => { const value = await response.json(); if (!response.ok) throw new ApiError(value.message ?? "Không thể import mã đề", response.status, value); return value; });
+  },
   rubricPdf: (examId, rubricId, options) => request(`/api/v1/exams/${examId}/rubrics/${rubricId}/file`, options),
   uploadRubricPdf: async (examId, file, { token, signal } = {}) => {
     const started = await request(`/api/v1/exams/${examId}/rubrics/upload`, {
@@ -44,6 +56,9 @@ export const examApi = {
         examTime: exam.examTime ?? exam.time,
         subject: exam.subject,
         candidateName: candidate.fullName,
+        // Candidate roster is the source of truth for the paper code. Carry it
+        // into Submission at init so assignment/grading can select its rubric.
+        examVariant: candidate.examVariant ?? null,
       },
     });
 
@@ -119,10 +134,14 @@ export const examApi = {
     });
   },
   listCandidates: (examId, options) => request(`/api/v1/exams/${examId}/candidates`, options),
+  updateCandidate: (examId, candidateId, values, options) => request(
+    `/api/v1/exams/${examId}/candidates/${candidateId}`,
+    { ...options, method: "PATCH", body: values },
+  ),
   listSubmissionBindings: (examId, options) => request(`/api/v1/exams/${examId}/submission-bindings`, options),
   listResults: (examId, options) => request(`/api/v1/exams/${examId}/results`, options),
   exportResults: async (examId, { token = getStoredToken(), signal } = {}) => {
-    const response = await fetch(`${API_BASE_URL}/api/v1/exams/${examId}/results/export`, {
+    const response = await fetch(`${API_BASE_URL}/api/v1/exams/${examId}/results/export?format=xlsx`, {
       signal,
       headers: { Accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });

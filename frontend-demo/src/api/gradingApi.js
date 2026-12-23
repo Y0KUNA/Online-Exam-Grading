@@ -6,6 +6,7 @@ export const gradingApi = {
     options,
   ),
   councilOverview: (examId, options) => request(`/api/v1/exams/${examId}/grading-overview`, options),
+  listExamAssignments: (examId, options) => request(`/api/v1/exams/${examId}/assignments`, options),
   assign: (examId, payload, options) => request(`/api/v1/exams/${examId}/assignments`, { ...options, method: "POST", body: payload }),
   assignReview: (submissionId, payload, options) => request(`/api/v1/submissions/${submissionId}/assignments`, { ...options, method: "POST", body: payload }),
   listAssignments: (graderId, options) => request(`/api/v1/grading/assignments?graderId=${encodeURIComponent(graderId)}`, options),

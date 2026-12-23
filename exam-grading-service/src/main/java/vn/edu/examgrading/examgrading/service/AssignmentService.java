@@ -363,7 +363,7 @@ public class AssignmentService {
     }
 
     public Map<String, Object> listAssignments(UUID graderId) {
-        List<Map<String, Object>> items = jdbc.queryForList("select assignment_id as \"assignmentId\",exam_id as \"examId\",submission_id as \"submissionId\",grader_id as \"graderId\",status,assigned_at as \"assignedAt\" from grading_assignment where grader_id=? order by assigned_at desc", graderId);
+        List<Map<String, Object>> items = jdbc.queryForList("select assignment_id as \"assignmentId\",exam_id as \"examId\",submission_id as \"submissionId\",grader_id as \"graderId\",status,assigned_at as \"assignedAt\" from grading_assignment where grader_id=? and status <> 'CANCELLED' order by assigned_at desc", graderId);
         // Graders chỉ bao giờ thấy pseudonym, không bao giờ thấy định danh
         // thí sinh (E-08).
         if (identity != null && !items.isEmpty()) {
@@ -408,6 +408,13 @@ public class AssignmentService {
             if ("DRAFT".equals(status) || "CONFIRMED".equals(status)) {
                 return attempt;
             }
+        }
+        // Assignment đã bị hủy không được mở attempt mới; attempt DRAFT/CONFIRMED
+        // cũ vẫn trả về ở vòng lặp phía trên để xem lại.
+        List<String> assignmentStatuses = jdbc.queryForList(
+            "select status from grading_assignment where assignment_id=?", String.class, assignmentId);
+        if (!assignmentStatuses.isEmpty() && "CANCELLED".equals(assignmentStatuses.get(0))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "ASSIGNMENT_CANCELLED");
         }
         UUID attemptId = UUID.randomUUID();
         // attempt_no tăng dần trong assignment; is_regrade khi assignment gắn

@@ -554,7 +554,7 @@ export default function OfficeExam({
         <div className="actions bottom">
           <Button
             className="secondary"
-            onClick={() => exportResults(exam.examId)}
+            onClick={() => exportResults(exam)}
           >
             ⇩ Xuất kết quả kỳ thi
           </Button>

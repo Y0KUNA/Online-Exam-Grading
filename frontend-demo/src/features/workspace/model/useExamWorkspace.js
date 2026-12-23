@@ -11,6 +11,23 @@ const toWorkspaceRole = (apiRole) => ({
   EXAM_OFFICE: "office",
 }[apiRole] ?? null);
 
+const exportFileName = (exam) => {
+  const safeName = Array.from(String(exam?.name ?? "ky-thi"))
+    .filter((character) => character.charCodeAt(0) >= 32)
+    .join("")
+    .replace(/[<>:"/\\|?*]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() || "ky-thi";
+  const date = new Date(exam?.examTime);
+  if (Number.isNaN(date.getTime())) return `ket-qua-${safeName}.xlsx`;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date).reduce((values, part) => ({ ...values, [part.type]: part.value }), {});
+  return `ket-qua-${safeName}-${parts.year}-${parts.month}-${parts.day}_${parts.hour}-${parts.minute}.xlsx`;
+};
+
 const getTokenRole = (token) => JSON.parse(
   atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
 ).role;
@@ -102,7 +119,9 @@ export default function useExamWorkspace() {
           return {
             ...exam,
             submittedCount: papers.length,
-            gradedCount: papers.filter((paper) => paper.status === "COMPLETED").length,
+            // A grader completes an assignment, while the submission itself can
+            // remain GRADING until every assigned grader has finished.
+            gradedCount: papers.filter((paper) => paper.assignmentStatus === "COMPLETED").length,
             reviewCount: 0,
           };
         }).filter((exam) => exam.submittedCount > 0);
@@ -300,15 +319,15 @@ export default function useExamWorkspace() {
     return rosterFile ? examApi.importRoster(created.examId, rosterFile) : null;
   };
 
-  const exportResults = async (examId) => {
+  const exportResults = async (exam) => {
     try {
-      const file = await examApi.exportResults(examId);
+      const file = await examApi.exportResults(exam.examId);
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `ket-qua-${examId}.xlsx`;
+      link.download = exportFileName(exam);
       link.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (cause) { setApiError(cause.message); }
   };
 

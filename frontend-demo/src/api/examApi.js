@@ -141,7 +141,7 @@ export const examApi = {
   listSubmissionBindings: (examId, options) => request(`/api/v1/exams/${examId}/submission-bindings`, options),
   listResults: (examId, options) => request(`/api/v1/exams/${examId}/results`, options),
   exportResults: async (examId, { token = getStoredToken(), signal } = {}) => {
-    const response = await fetch(`${API_BASE_URL}/api/v1/exams/${examId}/results/export`, {
+    const response = await fetch(`${API_BASE_URL}/api/v1/exams/${examId}/results/export?format=xlsx`, {
       signal,
       headers: { Accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });

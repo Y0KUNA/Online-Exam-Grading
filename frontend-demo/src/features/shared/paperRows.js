@@ -17,5 +17,7 @@ export const submissionStatusText = (status) =>
 export const paperRows = (submissions) => submissions.map((submission) => [
   submission.pseudonym ?? submission.pseudonymValue ?? "—",
   submission.totalScore?.toFixed?.(2) ?? "—",
-  submissionStatusText(submission.status),
+  submission.assignmentStatus === "COMPLETED"
+    ? "Đã hoàn thành"
+    : submissionStatusText(submission.status),
 ]);

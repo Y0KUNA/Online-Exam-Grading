@@ -174,7 +174,7 @@ export default function Grading({
           <div className="score-entry-list">
             {leafQuestions.map((question) => (
               <label key={question.questionId}>
-                <b>{question.itemCode ?? `${question.orderNo}`}</b>
+                <b>{question.itemCode ?? `Câu ${question.orderNo}`}</b>
                 <input
                   aria-label={`Điểm ${question.itemCode ?? question.orderNo}`}
                   type="number"

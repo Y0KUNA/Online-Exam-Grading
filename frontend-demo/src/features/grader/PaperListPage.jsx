@@ -10,7 +10,7 @@ export default function PaperList({ exam, submissions, back, grade }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 10;
-  const completedCount = papers.filter((row) => row[2] === "Đã chấm").length;
+  const completedCount = submissions.filter((submission) => submission.assignmentStatus === "COMPLETED").length;
   const normalizedSearch = search.trim().toLocaleLowerCase("vi-VN");
   const visiblePapers = papers
     .map((row, index) => ({ row, submission: submissions[index] }))
@@ -74,19 +74,25 @@ export default function PaperList({ exam, submissions, back, grade }) {
             headers={["Số phách", "Tổng", "Trạng thái", ""]}
             rows={pagedPapers.map((item) => item.row)}
             statusAt={2}
-            action={(r, index) => (
-              <Button
-                className="link"
-                onClick={() => grade(pagedPapers[index].submission)}
-                disabled={!['READY_FOR_GRADING', 'GRADING', 'COMPLETED'].includes(pagedPapers[index].submission?.status)}
-              >
-                {pagedPapers[index].submission?.status === "COMPLETED"
-                  ? "Xem lượt chấm"
-                  : ['READY_FOR_GRADING', 'GRADING'].includes(pagedPapers[index].submission?.status)
-                    ? "Bắt đầu chấm →"
-                    : "Đang xử lý"}
-              </Button>
-            )}
+            action={(r, index) => {
+              const submission = pagedPapers[index].submission;
+              const assignmentCompleted = submission?.assignmentStatus === "COMPLETED";
+              const canGrade = assignmentCompleted
+                || ['READY_FOR_GRADING', 'GRADING', 'COMPLETED'].includes(submission?.status);
+              return (
+                <Button
+                  className="link"
+                  onClick={() => grade(submission)}
+                  disabled={!canGrade}
+                >
+                  {assignmentCompleted
+                    ? "Xem lượt chấm"
+                    : ['READY_FOR_GRADING', 'GRADING'].includes(submission?.status)
+                      ? "Bắt đầu chấm →"
+                      : "Đang xử lý"}
+                </Button>
+              );
+            }}
           />
           {!visiblePapers.length && papers.length > 0 && (
             <p className="empty-state">Không tìm thấy bài làm phù hợp.</p>

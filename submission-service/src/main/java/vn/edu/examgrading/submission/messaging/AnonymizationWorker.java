@@ -25,13 +25,13 @@ import vn.edu.examgrading.submission.storage.config.StorageProperties;
 import vn.edu.examgrading.submission.client.ResultClient;
 
 /**
- * Worker consumer for ANONYMIZE jobs (TICKET 03, spec §7/§8).
- * On receipt performs T06 (VALIDATING → ANONYMIZING), downloads ORIGINAL,
- * cuts configured edge strips via {@link PageMasker}, writes the ANONYMIZED object to the
- * anonymized bucket and moves the submission to READY_FOR_GRADING (T09).
- * Technical errors retry via {@code submission.anonymize.retry.30s|2m|10m}
- * (max 3 retries), then FAILED with {@code ANONYMIZE_RETRY_EXHAUSTED};
- * template errors go to REVIEW_REQUIRED without retry (T11).
+ * Worker consumer cho các job ANONYMIZE (TICKET 03, spec §7/§8).
+ * Khi nhận job thực hiện T06 (VALIDATING → ANONYMIZING), tải ORIGINAL,
+ * cắt các dải biên đã cấu hình qua {@link PageMasker}, ghi object ANONYMIZED
+ * vào bucket anonymized và chuyển submission sang READY_FOR_GRADING (T09).
+ * Lỗi kỹ thuật retry qua {@code submission.anonymize.retry.30s|2m|10m}
+ * (tối đa 3 lần), sau đó FAILED với {@code ANONYMIZE_RETRY_EXHAUSTED};
+ * lỗi template đi thẳng REVIEW_REQUIRED không retry (T11).
  */
 @Component
 public class AnonymizationWorker {
@@ -90,7 +90,7 @@ public class AnonymizationWorker {
     @RabbitListener(queues = "submission.anonymize.v1")
     @Transactional
     public void processAnonymizeJob(AnonymizeJobMessage message) {
-        // §8: messages failing schema validation go straight to the DLQ, no retry.
+        // §8: message sai schema đi thẳng vào DLQ, không retry.
         if (message == null || message.schemaVersion() != AnonymizeJobMessage.SCHEMA_VERSION
                 || message.jobId() == null || message.submissionId() == null) {
             log.warn("Invalid anonymize message schema, routing to DLQ");
@@ -104,15 +104,15 @@ public class AnonymizationWorker {
         log.debug("RabbitMQ receive: queue=submission.anonymize.v1, jobId={}, submissionId={}, attempt={}",
             jobId, submissionId, message.attempt());
 
-        // §8 idempotency: keyed on jobId; skip when this job already succeeded.
+        // §8 idempotency: khóa theo jobId; bỏ qua khi job này đã thành công.
         var job = processingJobRepo.findJobById(jobId).orElse(null);
         if (job == null) {
-            log.warn("Anonymize job {} not visible yet; delaying once", jobId);
+            log.warn("Job anonymize {} chưa thấy trong DB; delay một lần", jobId);
             rabbitTemplate.convertAndSend(RETRY_QUEUES[0], message);
             return;
         }
         if (!job.submissionId().equals(submissionId) || !"ANONYMIZE".equals(job.step())) {
-            log.warn("Anonymize message jobId {} does not match its job row, routing to DLQ", jobId);
+            log.warn("Message anonymize jobId {} không khớp job row, chuyển DLQ", jobId);
             rabbitTemplate.convertAndSend(DLQ, message);
             return;
         }
@@ -124,29 +124,29 @@ public class AnonymizationWorker {
             var submission = submissionRepo.findById(submissionId)
                 .orElseThrow(() -> new IllegalStateException("Submission not found: " + submissionId));
 
-            // §8 stale-message guard: fileVersion must match the current file version.
-            // Stale messages are acked without touching the job or submission (§8).
+            // §8 stale-message guard: fileVersion phải khớp version file hiện tại.
+            // Message cũ được ack mà không đụng vào job hay submission (§8).
             if (message.fileVersion() != submission.currentFileVersion()) {
-                log.info("Skipping anonymize for stale fileVersion {} (current {})",
+                log.info("Bỏ qua anonymize cho fileVersion cũ {} (hiện tại {})",
                     message.fileVersion(), submission.currentFileVersion());
                 return;
             }
 
-            // Idempotent replay: already READY_FOR_GRADING and not an overwrite job.
-            // §8: overwrite is read from ProcessingJob, not the message.
+            // Idempotent replay: đã READY_FOR_GRADING và không phải job overwrite.
+            // §8: overwrite đọc từ ProcessingJob, không đọc từ message.
             if (submission.status() == SubmissionStatus.READY_FOR_GRADING && !job.overwrite()) {
                 processingJobRepo.updateJobStatus(jobId, "SUCCEEDED", job.attempt() + 1);
                 return;
             }
 
-            // §8: overwrite jobs (T18/T27 reprocess) rebuild the ANONYMIZED file in
-            // place. Upstream normally moves the submission to ANONYMIZING first;
-            // tolerate READY_FOR_GRADING so a reprocess is never mistaken for a
-            // transient error and retried to exhaustion.
+            // §8: job overwrite (T18/T27 reprocess) build lại file ANONYMIZED
+            // tại chỗ. Upstream thường đưa submission về ANONYMIZING trước;
+            // chấp nhận cả READY_FOR_GRADING để reprocess không bị nhầm là
+            // lỗi tạm thời rồi retry đến cạn kiệt.
             boolean overwriteInPlace = job.overwrite()
                 && submission.status() == SubmissionStatus.READY_FOR_GRADING;
 
-            // T06: VALIDATING → ANONYMIZING happens when this worker picks up the job.
+            // T06: VALIDATING → ANONYMIZING xảy ra khi worker này nhận job.
             if (submission.status() == SubmissionStatus.VALIDATING) {
                 int moved = submissionRepo.transition(submissionId, SubmissionStatus.VALIDATING,
                     SubmissionStatus.ANONYMIZING, 75);
@@ -165,7 +165,7 @@ public class AnonymizationWorker {
 
             byte[] originalBytes = storageGateway.get(original.objectKey());
             log.debug("Loaded original PDF for masking: submissionId={}, bytes={}", submissionId, originalBytes.length);
-            // §8: templateId comes from ProcessingJob (reprocess may override it).
+            // §8: templateId lấy từ ProcessingJob (reprocess có thể override).
             UUID maskTemplateId = job.templateId() != null ? job.templateId() : submission.templateId();
             var regions = templateRepo.findMaskRegions(maskTemplateId)
                 .orElseThrow(() -> new PageMasker.MaskException(
@@ -221,7 +221,7 @@ public class AnonymizationWorker {
     }
 
     private void handleLimitExceeded(UUID submissionId, UUID jobId, PageMasker.LimitExceededException e, int attempt) {
-        // §7.5: limit violations are FAILED/PDF_CORRUPT with LIMIT_EXCEEDED, no retry.
+        // §7.5: vi phạm giới hạn là FAILED/PDF_CORRUPT với LIMIT_EXCEEDED, không retry.
         processingJobRepo.updateJobError(jobId, "PDF_CORRUPT", "LIMIT_EXCEEDED: " + e.getMessage(), null);
         processingJobRepo.updateJobStatus(jobId, "FAILED", attempt);
         int moved = submissionRepo.transition(submissionId, SubmissionStatus.ANONYMIZING, SubmissionStatus.FAILED, 0);
@@ -233,14 +233,14 @@ public class AnonymizationWorker {
 
     private void handleTechnicalError(UUID submissionId, UUID jobId, Exception e, int currentAttempt,
                                       AnonymizeJobMessage original) {
-        // §8: transient errors go to the delayed retry queue; attempt > 3 → FAILED.
+        // §8: lỗi tạm thời đi vào queue retry trễ; attempt > 3 → FAILED.
         log.warn("Anonymize job {} technical error (attempt {}): {}", jobId, currentAttempt, e.toString(), e);
         if (currentAttempt < MAX_RETRIES) {
             int retryIndex = Math.min(currentAttempt, RETRY_DELAYS_MS.length - 1);
             Instant nextRetryAt = Instant.now(clock).plusMillis(RETRY_DELAYS_MS[retryIndex]);
 
             processingJobRepo.updateJobError(jobId, "TECHNICAL_ERROR", e.getMessage(), nextRetryAt);
-            // Persist the consumed attempt so retries actually exhaust (§8).
+            // Persist attempt đã tiêu thụ để retry thực sự cạn kiệt (§8).
             processingJobRepo.updateJobStatus(jobId, "QUEUED", currentAttempt + 1);
 
             int nextAttempt = currentAttempt + 1;
@@ -256,8 +256,8 @@ public class AnonymizationWorker {
             processingJobRepo.updateJobError(jobId, "ANONYMIZE_RETRY_EXHAUSTED", e.getMessage(), null);
             processingJobRepo.updateJobStatus(jobId, "FAILED", currentAttempt);
 
-            // T10: only mark FAILED when the transition actually applies —
-            // never stamp failure_code onto a submission in another state.
+            // T10: chỉ set FAILED khi transition thực sự áp dụng —
+            // không bao giờ đóng failure_code lên submission ở trạng thái khác.
             int moved = submissionRepo.transition(submissionId, SubmissionStatus.ANONYMIZING, SubmissionStatus.FAILED, 0);
             if (moved > 0) {
                 updateFailureCode(submissionId, "ANONYMIZE_RETRY_EXHAUSTED");

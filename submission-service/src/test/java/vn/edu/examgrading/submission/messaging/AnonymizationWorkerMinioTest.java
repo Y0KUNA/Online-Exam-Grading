@@ -66,9 +66,11 @@ class AnonymizationWorkerMinioTest {
     private String objectKey;
     private String anonymizedKey;
 
+    // Crop/cut model: mask becomes the cut region — must be a full-height
+    // strip touching a page edge (right-edge phách strip).
     private final PaperTemplateRepository.MaskRegions regions = new PaperTemplateRepository.MaskRegions(
-        new PaperTemplateRepository.Region(0.10, 0.10, 0.50, 0.30),
-        new PaperTemplateRepository.Region(0.15, 0.15, 0.30, 0.10),
+        new PaperTemplateRepository.Region(0.75, 0.0, 0.25, 1.0),
+        new PaperTemplateRepository.Region(0.80, 0.40, 0.15, 0.10),
         "Helvetica", 14.0, "CENTER");
 
     @BeforeEach

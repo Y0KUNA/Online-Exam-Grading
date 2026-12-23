@@ -15,10 +15,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Regression check on the real scanned template {@code ../mau-giay-thi-i.pdf}
- * (A3 landscape, 2 sides) using the regions stored in {@code paper_template}
- * "Mau giay thi I": mask is a top strip, print sits inside it, and the JSON
- * declares no crops/cuts — anonymization must still succeed via §7
- * whiten + pseudonym, not fail with MASK_NOT_EDGE.
+ * (A3 landscape, 2 sides). Under the crop/cut model a template JSON without
+ * cut regions is rejected with CUT_REGION_MISSING; the edge layout below is
+ * the supported shape.
  */
 class MauGiacThiProbeTest {
 
@@ -27,19 +26,21 @@ class MauGiacThiProbeTest {
     private final PageMasker masker = new PageMasker(72, 50, 40_000_000L, 14400, 60);
 
     @Test
-    void dbTemplateRegions_anonymizeRealPdf() throws Exception {
-        byte[] pdf = Files.readAllBytes(PDF);
-        // Regions parsed from paper_template.mask in submission_db ("Mau giay thi I").
+    void dbTemplateRegions_withoutCutRegion_rejected() {
+        byte[] pdf;
+        try {
+            pdf = Files.readAllBytes(PDF);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
         Region mask = new Region(0.05, 0.03, 0.90, 0.12);
         Region print = new Region(0.14, 0.06, 0.72, 0.06);
         MaskRegions dbTemplate = new MaskRegions(mask, print, "Helvetica-Bold", 12.0, "CENTER",
             1, 1, List.<CropRegion>of(), List.<CutRegion>of(), List.<RedactionRegion>of());
 
-        byte[] out = masker.anonymize(pdf, dbTemplate, "THÍ SINH");
-        assertTrue(out.length > 0);
-        try (PDDocument doc = PDDocument.load(new java.io.ByteArrayInputStream(out))) {
-            assertEquals(2, doc.getNumberOfPages());
-        }
+        PageMasker.MaskException ex = assertThrows(PageMasker.MaskException.class,
+            () -> masker.anonymize(pdf, dbTemplate, "THÍ SINH"));
+        assertEquals("CUT_REGION_MISSING", ex.getTechnicalCode());
     }
 
     @Test

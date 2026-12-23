@@ -23,7 +23,7 @@ import vn.edu.examgrading.submission.dto.SubmissionPageResponse;
 import vn.edu.examgrading.submission.dto.UpdatePseudonymRequest;
 import vn.edu.examgrading.submission.service.SubmissionServiceMarker;
 
-/** HTTP boundary for submission upload and office read projections. */
+/** Ranh giới HTTP cho upload bài thi và các projection đọc phục vụ văn phòng. */
 @RestController
 @RequestMapping("/api/v1")
 public class SubmissionController {
@@ -43,7 +43,7 @@ public class SubmissionController {
         return ResponseEntity.ok(service.complete(submissionId));
     }
 
-    /** Office retry for a failed/review-required processing run. */
+    /** Office retry cho một lần xử lý FAILED/review-required. */
     @PostMapping("/submissions/{submissionId}/admin/retry-validation")
     public Map<String, Object> retryValidation(@PathVariable UUID submissionId,
             @RequestBody(required = false) Map<String, Object> body) {
@@ -70,9 +70,9 @@ public class SubmissionController {
     public Map<String, Object> files(@PathVariable UUID submissionId) { return service.files(submissionId); }
 
     /**
-     * §4.4: EO presigned GET for a file version — ORIGINAL accepts
-     * {@code ?version=n} (default current; superseded scans viewable until
-     * retention), ANONYMIZED always serves the current version.
+     * §4.4: presigned GET của EO cho một file version — ORIGINAL chấp nhận
+     * {@code ?version=n} (mặc định bản hiện tại; bản cũ vẫn xem được đến khi
+     * hết retention), ANONYMIZED luôn trả version hiện tại.
      */
     @GetMapping("/submissions/{submissionId}/files/{type}/access")
     public Map<String, Object> fileAccess(@PathVariable UUID submissionId, @PathVariable String type,
@@ -81,9 +81,9 @@ public class SubmissionController {
     }
 
     /**
-     * §4.4 replace-file step 1: creates a PENDING replacement + presigned POST.
-     * Submission status is unchanged; the new ORIGINAL version only becomes
-     * current at {@code POST …/replace-file/{id}/complete}.
+     * §4.4 bước 1 replace-file: tạo replacement PENDING + presigned POST.
+     * Status submission không đổi; version ORIGINAL mới chỉ thành current
+     * tại {@code POST …/replace-file/{id}/complete}.
      */
     @PostMapping("/submissions/{submissionId}/replace-file")
     public ResponseEntity<Map<String, Object>> replaceFile(@PathVariable UUID submissionId,
@@ -94,9 +94,9 @@ public class SubmissionController {
     }
 
     /**
-     * §4.4 replace-file step 2: commits the uploaded replacement object —
-     * discard-open-work → new current ORIGINAL version → UPLOADED → publish
-     * VALIDATE. Idempotent on an already-COMPLETED replacement.
+     * §4.4 bước 2 replace-file: chốt object replacement đã upload —
+     * discard-open-work → version ORIGINAL mới thành current → UPLOADED →
+     * publish VALIDATE. Idempotent khi replacement đã COMPLETED.
      */
     @PostMapping("/submissions/{submissionId}/replace-file/{replacementId}/complete")
     public Map<String, Object> completeReplacement(@PathVariable UUID submissionId,
@@ -105,8 +105,8 @@ public class SubmissionController {
     }
 
     /**
-     * §4.6/T27: EO reopens an anonymization issue (MASK_INSUFFICIENT) on a
-     * READY_FOR_GRADING submission → Review OPEN + REVIEW_REQUIRED. 201.
+     * §4.6/T27: văn phòng mở lại một vấn đề ẩn danh (MASK_INSUFFICIENT) trên
+     * submission READY_FOR_GRADING → Review OPEN + REVIEW_REQUIRED. Trả 201.
      */
     @PostMapping("/submissions/{submissionId}/anonymization-issues")
     public ResponseEntity<Map<String, Object>> createAnonymizationIssue(
@@ -122,7 +122,7 @@ public class SubmissionController {
 
     /**
      * §4.1 retry (T17/T18/T19): body {step, force?, reviewId?, templateId?}.
-     * FAILED → retry-exhausted codes only; REVIEW_REQUIRED → authorized review.
+     * FAILED → chỉ mã retry-exhausted; REVIEW_REQUIRED → review đã được duyệt.
      */
     @PostMapping("/submissions/{submissionId}/retry")
     public Map<String, Object> retry(@PathVariable UUID submissionId,
@@ -140,7 +140,7 @@ public class SubmissionController {
             authorization);
     }
 
-    /** §4.4: cancel the pending replacement (204); 404 when none exists. */
+    /** §4.4: hủy replacement đang pending (204); 404 khi không có. */
     @DeleteMapping("/submissions/{submissionId}/replace-file")
     public ResponseEntity<Void> cancelReplacement(@PathVariable UUID submissionId) {
         service.cancelReplacement(submissionId);

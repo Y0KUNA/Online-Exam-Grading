@@ -26,7 +26,7 @@ import vn.edu.examgrading.submission.repository.SubmissionEventRepository;
 import vn.edu.examgrading.submission.storage.ObjectStorageGateway;
 import vn.edu.examgrading.submission.storage.config.StorageProperties;
 
-/** Signed service-only transitions. Gateway rejects this namespace. */
+/** Chuyển trạng thái chỉ dành cho service, có ký HMAC. Gateway chặn namespace này. */
 @RestController
 @RequestMapping("/internal/v1/submissions")
 public class InternalSubmissionController {
@@ -58,10 +58,10 @@ public class InternalSubmissionController {
     }
     /**
      * §12 reconcile feed: {@code GET /internal/v1/submissions?status=&updatedBefore=&cursor=&limit=}
-     * — keyset-paginated scan ordered by {@code (updated_at, submission_id)} so the
-     * Result {@code reconcile-grading} job can page through candidates without
-     * OFFSET scans. {@code nextCursor} is opaque (base64 {@code instant|uuid});
-     * empty string means no more pages.
+     * — quét keyset-paginated sắp theo {@code (updated_at, submission_id)} để
+     * job {@code reconcile-grading} của Result duyệt ứng viên mà không cần
+     * quét OFFSET. {@code nextCursor} là opaque (base64 {@code instant|uuid});
+     * chuỗi rỗng nghĩa là hết trang.
      */
     @GetMapping
     public Map<String,Object> list(@RequestParam(required = false) String status,
@@ -131,7 +131,7 @@ public class InternalSubmissionController {
         }
         String from = (String) current.get("status");
         String target = String.valueOf(body.get("newStatus"));
-        // Idempotent replay: already at the requested destination → 200 current state.
+        // Idempotent replay: đã ở đích → trả 200 trạng thái hiện tại.
         if (from.equals(target)) {
             return jdbc.queryForMap("select submission_id as \"submissionId\",status,version from submission where submission_id=?",submissionId);
         }
@@ -150,7 +150,7 @@ public class InternalSubmissionController {
         }
         int progress=body.get("progress")==null?0:Integer.parseInt(body.get("progress").toString());
         String reasonCode = body.get("reasonCode") == null ? null : body.get("reasonCode").toString();
-        // reasonCode lands on failure_code for FAILED; finalizedAt only matters on →FINALIZED.
+        // reasonCode đi vào failure_code khi FAILED; finalizedAt chỉ quan trọng khi →FINALIZED.
         String failureCode = "FAILED".equals(target) ? reasonCode : null;
         Instant finalizedAt = null;
         Instant retentionDeadline = null;
@@ -159,7 +159,7 @@ public class InternalSubmissionController {
                 ? Instant.parse(body.get("finalizedAt").toString()) : Instant.now();
             retentionDeadline = finalizedAt.atOffset(ZoneOffset.UTC).plusYears(1).toInstant();
         }
-        // Conditional update keeps the optimistic check atomic (FR-022).
+        // Update có điều kiện giữ cho optimistic check nguyên tử (FR-022).
         int moved = jdbc.update("""
             update submission set status=?, progress=?,
                 failure_code = case
@@ -187,10 +187,10 @@ public class InternalSubmissionController {
     }
 
     /**
-     * Restore the hold owned by an unclosed review after a processing recovery
-     * was started by mistake. Normal state transitions cannot express
-     * VALIDATING/ANONYMIZING -> REVIEW_REQUIRED; workers use guarded updates,
-     * so any in-flight message becomes harmless once this hold is restored.
+     * Khôi phục hold thuộc một review chưa đóng sau khi một tiến trình khôi phục
+     * bị chạy nhầm. Chuyển trạng thái thường không diễn tả được
+     * VALIDATING/ANONYMIZING -> REVIEW_REQUIRED; worker dùng update có guard
+     * nên mọi message đang bay đều vô hại khi hold này được khôi phục.
      */
     @PostMapping("/{submissionId}/restore-review-hold")
     public Map<String,Object> restoreReviewHold(@PathVariable UUID submissionId,
@@ -220,10 +220,10 @@ public class InternalSubmissionController {
     }
 
     /**
-     * Presigned GET for a stored file (5 min). Internal callers already authorized
-     * the end user; per spec this endpoint never grants ORIGINAL — only ANONYMIZED.
-     * While an anonymized copy is being overwritten (VALIDATING/ANONYMIZING during
-     * REPROCESS), the stale object must not be served → 409 FILE_NOT_READY (§4.6).
+     * Presigned GET cho file đã lưu (5 phút). Caller nội bộ đã authorize
+     * end-user; theo spec endpoint này không bao giờ cấp ORIGINAL — chỉ ANONYMIZED.
+     * Khi bản anonymized đang bị ghi đè (VALIDATING/ANONYMIZING trong lúc
+     * REPROCESS), không được phục vụ object cũ → 409 FILE_NOT_READY (§4.6).
      */
     @PostMapping("/{submissionId}/files/{type}/access")
     public Map<String,Object> fileAccess(@PathVariable UUID submissionId, @PathVariable String type,
@@ -252,10 +252,10 @@ public class InternalSubmissionController {
     }
 
     /**
-     * T20 (COMPLETED → FINALIZED), called by the Result/Review saga. Idempotent per
-     * submissionId: an already-FINALIZED submission returns 200 unchanged (E-10).
-     * finalized_at/retention_deadline are written only on the first finalize and
-     * never recomputed (D-15); retention_deadline = finalized_at + 1 calendar year.
+     * T20 (COMPLETED → FINALIZED), do saga Result/Review gọi. Idempotent theo
+     * submissionId: submission đã FINALIZED trả 200 không đổi (E-10).
+     * finalized_at/retention_deadline chỉ ghi lần finalize đầu và không bao giờ
+     * tính lại (D-15); retention_deadline = finalized_at + 1 năm dương lịch.
      */
     @PostMapping("/{submissionId}/finalize")
     public Map<String,Object> finalize(@PathVariable UUID submissionId, @RequestBody Map<String,Object> body,
@@ -292,11 +292,11 @@ public class InternalSubmissionController {
     }
 
     /**
-     * Retention purge command (§9.3/FR-025, D-03): deletes ALL detailed data of
-     * the submission — every ExamFile version's object (ORIGINAL and ANONYMIZED
-     * buckets), exam_file/submission_event/processing_job/audit_log rows and the
-     * submission row itself. Only result-review-service may call (it owns the
-     * purge orchestration). Idempotent: replay after deletion returns 200 DONE.
+     * Lệnh purge theo retention (§9.3/FR-025, D-03): xóa TOÀN BỘ dữ liệu chi tiết
+     * của submission — mọi object của từng ExamFile version (bucket ORIGINAL và
+     * ANONYMIZED), các dòng exam_file/submission_event/processing_job/audit_log
+     * và chính dòng submission. Chỉ result-review-service được gọi (nó sở hữu
+     * điều phối purge). Idempotent: replay sau khi xóa vẫn trả 200 DONE.
      */
     @DeleteMapping("/{submissionId}/detail")
     @org.springframework.transaction.annotation.Transactional
@@ -305,17 +305,16 @@ public class InternalSubmissionController {
         @RequestHeader("X-Service-Timestamp") Instant timestamp, @RequestHeader("X-Service-Signature") String signature) {
         verify(caller, requestId, timestamp, signature, PURGE_CALLERS);
 
-        // Collect object keys before deleting rows: ORIGINAL type + the
-        // submission's own key live in the original bucket, ANONYMIZED in the
-        // anonymized bucket (D-05). Deletes are best-effort — a missing object
-        // must not block the row purge.
+        // Thu thập object key trước khi xóa row: type ORIGINAL + key của chính
+        // submission nằm ở bucket original, ANONYMIZED ở bucket anonymized (D-05).
+        // Xóa object là best-effort — object thiếu không được chặn việc xóa row.
         var keys = jdbc.query("""
             select type, object_key from exam_file where submission_id=?""",
             (rs, n) -> new String[]{rs.getString("type"), rs.getString("object_key")}, submissionId);
         String submissionKey = jdbc.query("""
             select object_key from submission where submission_id=?""",
             (rs, n) -> rs.getString(1), submissionId).stream().findFirst().orElse(null);
-        // Pending/completed replacement objects also live in the original bucket.
+        // Object của replacement pending/completed cũng nằm ở bucket original.
         var replacementKeys = jdbc.query("""
             select object_key from file_replacement where submission_id=?""",
             (rs, n) -> rs.getString(1), submissionId);

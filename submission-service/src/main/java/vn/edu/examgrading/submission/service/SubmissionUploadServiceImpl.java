@@ -8,6 +8,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -49,12 +50,6 @@ import vn.edu.examgrading.submission.messaging.AnonymizeJobMessage;
 import vn.edu.examgrading.submission.messaging.ValidationWorker;
 import vn.edu.examgrading.submission.messaging.SubmissionOutbox;
 
-/**
- * JDBC-backed implementation of {@link SubmissionServiceMarker} (TICKET 04).
- * Refactored from the slice-era {@code SubmissionUploadService} to use repositories
- * instead of direct JDBC. Guards translate to 422/404/409; DuplicateKeyException
- * surfaces as 409 CANDIDATE_ALREADY_BOUND. Transaction boundary lives here.
- */
 @Service
 public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
 
@@ -114,13 +109,13 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         this.auditRepository = new SubmissionAuditRepository(jdbcTemplate);
         this.uploadTtl = Duration.ofMinutes(uploadTtlMinutes);
     }
-
+    // Kiểm tra bài thi có đủ tiêu chuẩn upload hay không
     @Override
     @Transactional
     public InitSubmissionResponse init(UUID examId, InitSubmissionRequest request, UUID actorId, String authorization) {
         log.debug("Starting submission upload: examId={}, candidateId={}, declaredBytes={}",
                 examId, request.candidateId(), request.fileSizeBytes());
-        // 1. Content-type + declared-size guards first — reject before touching the DB.
+        // 1. Guard content-type + declared-size trước — từ chối trước khi đụng DB.
         if (!PDF_CONTENT_TYPE.equalsIgnoreCase(request.contentType())) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, SubmissionError.UNSUPPORTED_CONTENT_TYPE);
         }
@@ -129,12 +124,12 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, SubmissionError.INVALID_FILE_SIZE);
         }
 
-        // 2. The template must exist and be active.
+        // 2. Xác định Template phải tồn tại và đang active.
         if (!templateRepo.existsActive(request.templateId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.TEMPLATE_NOT_FOUND);
         }
 
-        // 2b. Q-08: uploads are only accepted while the exam is ACTIVE.
+        // 2b. Chỉ nhận upload khi kỳ thi đang ACTIVE.
         Map<String, Object> examStatus;
         try {
             examStatus = gradingClient.examStatus(examId);
@@ -147,8 +142,8 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "EXAM_NOT_ACTIVE");
         }
 
-        // 3. Reserve the submission in UPLOADING with a deterministic, PII-free key.
-        // T01: (1) insert Submission UPLOADING, commit
+        // 3. Giữ chỗ submission ở UPLOADING với key deterministic, không PII.
+        // Insert Submission UPLOADING, commit
         UUID submissionId = UUID.randomUUID();
         String objectKey = ObjectKeyFactory.of(examId, submissionId, 1,
                 request.examName(), request.examTime(), request.subject(), request.candidateName());
@@ -156,21 +151,20 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         submissionRepo.insertUploading(submissionId, examId, request.templateId(),
             uploadExpiresAt, declared, objectKey);
 
-        // T01: (2) call Identity submission-bindings; error 409 → rollback
+        // Gọi Identity submission-bindings; lỗi 409 → rollback
         try {
             identityClient.createBinding(examId, submissionId, request.candidateId(), authorization);
         } catch (ResponseStatusException e) {
-            // CANDIDATE_ALREADY_BOUND or CANDIDATE_EXAM_MISMATCH
-            // Delete the submission row just created and propagate error
+            // Xóa dòng submission vừa tạo và ném lỗi ra ngoài
             submissionRepo.deleteById(submissionId);
             throw e;
         }
 
-        // 4. Sign the presigned POST ticket.
+        // 4. Ký presigned POST ticket.
         ObjectStorageGateway.UploadTicket ticket = gateway.presignPost(objectKey, declared, uploadTtl);
         log.debug("Submission upload initialized: submissionId={}, expiresAt={}", submissionId, uploadExpiresAt);
 
-        // 5. Append SSE event.
+        // 5. Ghi event SSE.
         eventRepo.append(submissionId, SubmissionStatus.UPLOADING, 0);
 
         return new InitSubmissionResponse(
@@ -187,7 +181,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         int pageLimit = parseLimit(limit);
         CursorPosition position = decodeCursor(cursor);
 
-        // Fetch one extra row to know whether a next page exists (D-06).
+        // Lấy thêm 1 dòng để biết còn trang sau không (D-06).
         List<Submission> rows = submissionRepo.findByExamPage(examId, statusFilter,
             position == null ? null : position.updatedAt(),
             position == null ? null : position.submissionId(),
@@ -202,11 +196,12 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             resolvedPseudonyms = identityClient.lookupPseudonyms(page.stream()
                 .map(Submission::submissionId).toList());
         } catch (Exception ignored) {
-            // The status list remains available if Identity is temporarily down.
+            // List status vẫn dùng được khi Identity tạm lỗi.
             resolvedPseudonyms = Map.of();
         }
         final Map<UUID, String> pseudonyms = resolvedPseudonyms;
         List<Map<String, Object>> items = page.stream()
+            .filter(Objects::nonNull)
             .map(submission -> submissionToDetailMap(submission, pseudonyms.get(submission.submissionId())))
             .collect(Collectors.toList());
         return new SubmissionPageResponse(items, nextCursor);
@@ -220,15 +215,16 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
     }
 
     /**
-     * Public projection shared by detail and list items (spec 05):
+     * Projection public dùng chung cho detail và list item (spec 05):
      * {@code {submissionId,examId,status,pageCount?,progress,error?:{code,message},updatedAt}}.
-     * Internal fields (objectKey/templateId/version/…) stay out (E-06: EXAM_OFFICE only).
+     * Các field nội bộ (objectKey/templateId/version/…) không đưa ra ngoài
+     * (E-06: chỉ EXAM_OFFICE).
      */
     private Map<String, Object> submissionToDetailMap(Submission s) {
         return submissionToDetailMap(s, null);
     }
 
-    /** Public anonymous projection — only the pseudonym is added, never PII. */
+    /** Projection ẩn danh public — chỉ thêm pseudonym, không bao giờ PII. */
     private Map<String, Object> submissionToDetailMap(Submission s, String pseudonym) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("submissionId", s.submissionId());
@@ -263,8 +259,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.INVALID_STATE);
         }
 
-        // FR-019: ghép phách is a sensitive join — always audit the access.
-        // Detail carries no PII (candidate fields/pseudonym stay out of the log).
+        // ghép phách - luôn audit khi truy cập.
         auditRepository.append(null, "SUBMISSION_IDENTITY_VIEWED", submissionId,
             "{\"examId\":\"" + submission.examId() + "\"}");
 
@@ -297,8 +292,8 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             identityClient.updatePseudonym(submissionId, request.pseudonym().trim(),
                 request.reason(), actorIdFromJwt(authorization));
         } catch (ResponseStatusException e) {
-            // No pseudonym issued yet (pre-VALIDATE) → conflict; PSEUDONYM_TAKEN
-            // (409) propagates with its own reason.
+            // Chưa cấp pseudonym (trước VALIDATE) → conflict; PSEUDONYM_TAKEN
+            // (409) truyền nguyên reason của nó.
             if (e.getStatusCode() == HttpStatus.NOT_FOUND) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "INVALID_STATE");
             }
@@ -314,7 +309,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         return result;
     }
 
-    /** Best-effort {@code sub} claim read; the Gateway already verified the JWT. */
+    /** Đọc claim {@code sub} best-effort; Gateway đã verify JWT. */
     private String actorIdFromJwt(String authorization) {
         try {
             if (authorization != null && authorization.startsWith("Bearer ")) {
@@ -377,7 +372,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.INVALID_STATE));
             }
         } else if ("ANONYMIZED".equals(type)) {
-            // §4.6: during reprocess the stale anonymized object must not be served.
+            // §4.6: trong lúc reprocess không được phục vụ object anonymized cũ.
             if (submission.status() == SubmissionStatus.VALIDATING
                     || submission.status() == SubmissionStatus.ANONYMIZING) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "FILE_NOT_READY");
@@ -407,8 +402,8 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.INVALID_STATE));
 
         if (submission.status() == SubmissionStatus.REVIEW_REQUIRED) {
-            // Idempotent replay of a completed T27: surface the unclosed
-            // ANONYMIZATION review instead of erroring (spec: 201 shape).
+            // Idempotent replay của T27 đã hoàn tất: trả về review
+            // ANONYMIZATION chưa đóng thay vì báo lỗi (spec: shape 201).
             Map<String, Object> auth = resultClient.getReplaceAuthorization(submissionId);
             Object reviewId = auth.get("reviewId");
             if (reviewId != null && "ANONYMIZATION".equals(auth.get("reasonType"))
@@ -423,12 +418,12 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         if (submission.status() != SubmissionStatus.READY_FOR_GRADING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
         }
-        // Must have a current ANONYMIZED file (T27 precondition).
+        // Phải có file ANONYMIZED hiện tại (điều kiện tiên quyết T27).
         examFileRepo.findCurrentByType(submissionId, "ANONYMIZED")
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE));
 
-        // Order per spec: review OPEN first (idempotent), then the transition.
-        // created_by is a uuid column — only a real JWT sub qualifies.
+        // Thứ tự theo spec: review OPEN trước (idempotent), rồi mới transition.
+        // created_by là cột uuid — chỉ JWT sub thật mới hợp lệ.
         UUID actor = actorUuidFromJwt(authorization);
         Map<String, Object> review;
         try {
@@ -444,8 +439,8 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         int moved = submissionRepo.transition(submissionId,
             SubmissionStatus.READY_FOR_GRADING, SubmissionStatus.REVIEW_REQUIRED, 100);
         if (moved == 0) {
-            // Another request won the transition — the review just created is
-            // still the correct unclosed review; surface it idempotently.
+            // Request khác đã thắng transition — review vừa tạo vẫn là review
+            // chưa đóng đúng; trả về idempotent.
             Submission now = submissionRepo.findById(submissionId).orElse(submission);
             if (now.status() != SubmissionStatus.REVIEW_REQUIRED) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
@@ -478,13 +473,13 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
     }
 
-    /** T19: FAILED → VALIDATING/ANONYMIZING, only for retry-exhausted codes with matching step. */
+    /** T19: FAILED → VALIDATING/ANONYMIZING, chỉ cho mã retry-exhausted khớp step. */
     private Map<String, Object> retryFailed(Submission submission, String step) {
         String code = submission.failureCode();
         String expected = "VALIDATE_RETRY_EXHAUSTED".equals(code) ? "VALIDATE"
             : "ANONYMIZE_RETRY_EXHAUSTED".equals(code) ? "ANONYMIZE" : null;
         if (expected == null) {
-            // PDF_CORRUPT/PAGE_COUNT_INVALID → replace-file (T25); others → new submission.
+            // PDF_CORRUPT/PAGE_COUNT_INVALID → replace-file (T25); còn lại → submission mới.
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
         }
         if (!expected.equals(step)) {
@@ -517,7 +512,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         return retryResult(submission.submissionId(), step);
     }
 
-    /** T17/T18: consume the council authorization, then requeue the pipeline step. */
+    /** T17/T18: tiêu thụ authorization của hội đồng, rồi requeue bước pipeline. */
     private Map<String, Object> retryReviewRequired(Submission submission, String step,
             Boolean force, UUID reviewId, UUID templateId) {
         if (reviewId == null) {
@@ -546,7 +541,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
                 || (isForce && !Boolean.TRUE.equals(force))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REVIEW_NOT_AUTHORIZED");
         }
-        // templateId is only valid for REPROCESS (Q-15).
+        // templateId chỉ hợp lệ cho REPROCESS (Q-15).
         if (templateId != null && !isReprocess) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_TEMPLATE_ID");
         }
@@ -561,14 +556,14 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             }
             effectiveTemplate = templateId;
         }
-        // No confirmed grading attempt may exist (T17/T18 precondition).
+        // Không được tồn tại grading attempt đã CONFIRMED (điều kiện T17/T18).
         Map<String, Object> summary = gradingClient.attemptSummary(submission.submissionId());
         if (summary != null && ((Number) summary.getOrDefault("confirmedCount", 0)).longValue() > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "ATTEMPTS_EXIST");
         }
 
-        // Consume the authorization first — a retry after a mid-flight failure
-        // replays resolve-action idempotently.
+        // Tiêu thụ authorization trước — retry sau lỗi giữa chừng sẽ replay
+        // resolve-action một cách idempotent.
         resultClient.resolveReviewAction(reviewId,
             isForce ? "FORCE_ANONYMIZE" : "REPROCESS");
 
@@ -640,8 +635,8 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
 
     private record CursorPosition(Instant updatedAt, UUID submissionId) { }
 
-    // Opaque cursor = base64url("<updatedAt ISO>|<submissionId>"). ISO-8601 keeps
-    // full timestamp precision so keyset pagination does not skip/duplicate rows.
+    // Cursor opaque = base64url("<updatedAt ISO>|<submissionId>"). ISO-8601 giữ
+    // đủ precision timestamp để keyset pagination không bỏ sót/trùng dòng.
     private String encodeCursor(Submission s) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(
             (s.updatedAt() + "|" + s.submissionId()).getBytes(StandardCharsets.UTF_8));
@@ -661,32 +656,32 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_CURSOR");
         }
     }
-
+    // Bắt đầu upload xong bài thi
     @Override
     @Transactional
     public CompleteSubmissionResponse complete(UUID submissionId) {
         log.debug("Completing submission upload: submissionId={}", submissionId);
-        // 1. Fetch submission
+        // 1. Lấy submission
         Submission submission = submissionRepo.findById(submissionId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.INVALID_STATE));
 
-        // 2. Idempotent: already UPLOADED
+        // 2. Kiểm tra trạng thái : đã UPLOADED
         if (submission.status() == SubmissionStatus.UPLOADED) {
             return new CompleteSubmissionResponse(submissionId.toString(), SubmissionStatus.UPLOADED.name());
         }
 
-        // 3. Must be in UPLOADING state
+        // 3. Phải đang ở UPLOADING
         if (submission.status() != SubmissionStatus.UPLOADING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
         }
 
-        // 4. Check upload expiry
+        // 4. Kiểm tra hạn upload
         Instant now = Instant.now(clock);
         if (submission.uploadExpiresAt() != null && now.isAfter(submission.uploadExpiresAt())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.UPLOAD_EXPIRED);
         }
 
-        // 5. Verify file exists in storage
+        // 5. Xác định file tồn tại trong storage
         String objectKey = submission.objectKey();
         if (objectKey == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.UPLOAD_NOT_FOUND);
@@ -702,19 +697,20 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         long declaredSize = submission.declaredFileSizeBytes();
         long maxSize = Math.min(declaredSize + props.sizeToleranceBytes(), props.maxPdfBytes());
 
-        // 6. Validate file size
+        // 6. Validate kích thước file
         if (actualSize > maxSize) {
             log.debug("Submission upload exceeds allowed size: submissionId={}, actualBytes={}, allowedBytes={}", submissionId, actualSize, maxSize);
             gateway.delete(objectKey);
-            // T04: Release binding when FILE_TOO_LARGE
+            // T04: giải phóng binding khi vượt quá maxByteFile 50MB
             identityClient.releaseBinding(submissionId, "FILE_TOO_LARGE");
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, SubmissionError.FILE_TOO_LARGE);
         }
 
-        // 7. Update file_size_bytes in submission
+        // 7. Cập nhật file_size_bytes vào submission
         submissionRepo.updateFileSizeBytes(submissionId, actualSize);
 
-        // 8. Insert exam_file row (idempotent via unique constraint on submission_id+type)
+        // 8. Insert dòng exam_file (idempotent qua unique constraint submission_id+type)
+        // Theo dõi phiên bản của file submission phân biệt giữa trc và sau khi che phách 
         if (!examFileRepo.existsCurrentOriginal(submissionId)) {
             examFileRepo.insertOriginal(
                 UUID.randomUUID(),
@@ -724,7 +720,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             );
         }
 
-        // 8. Transition to UPLOADED
+        // 8. Chuyển trạng thái sang UPLOADED
         int updated = submissionRepo.transition(
             submissionId,
             SubmissionStatus.UPLOADING,
@@ -733,7 +729,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         );
 
         if (updated == 0) {
-            // Lost race - check if already UPLOADED
+            // Kiểm tra lại xem đã UPLOADED chưa
             Submission current = submissionRepo.findById(submissionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.INVALID_STATE));
             if (current.status() == SubmissionStatus.UPLOADED) {
@@ -742,19 +738,21 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
         }
 
-        // 9. Enqueue processing job
+        // 9. Ghi "lệnh việc" VALIDATE vào DB (processing_job) — worker đối
+        // chiếu jobId này để chạy idempotent(gửi nhiều lần thử), kể cả khi message thất lạc.
         UUID jobId = UUID.randomUUID();
         processingJobRepo.insertQueued(jobId, submissionId, "VALIDATE",
             submission.currentFileVersion(), submission.templateId());
 
-        // 10. Publish validate job to RabbitMQ (schema §8 — full message fields)
+        // 10. Ghi "thư báo" vào outbox cùng transaction — relay đẩy lên
+        // RabbitMQ sau commit để đánh thức ValidationWorker.
         ValidationWorker.ValidateJobMessage validateMessage = new ValidationWorker.ValidateJobMessage(
                 ValidationWorker.ValidateJobMessage.SCHEMA_VERSION, jobId, submissionId,
                 submission.examId(), submission.templateId(), submission.currentFileVersion(),
                 false, 0, UUID.randomUUID());
         outbox.enqueueValidate(validateMessage);
 
-        // 11. Append event
+        // 11. Ghi event
         eventRepo.append(submissionId, SubmissionStatus.UPLOADED, 0);
         log.debug("Submission queued for validation: submissionId={}, jobId={}, actualBytes={}", submissionId, jobId, actualSize);
 
@@ -770,7 +768,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         Submission submission = submissionRepo.findById(submissionId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, SubmissionError.INVALID_STATE));
 
-        // Payload guards (§4.4): reason mandatory, PDF only, size cap.
+        // Guard payload (§4.4): reason bắt buộc, chỉ PDF, giới hạn size.
         if (request == null || request.reason() == null || request.reason().isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "REASON_REQUIRED");
         }
@@ -782,19 +780,19 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, SubmissionError.INVALID_FILE_SIZE);
         }
 
-        // Eligibility (checked again at complete): FAILED with a scan-fixable
-        // code needs no review; REVIEW_REQUIRED needs an ACTION_AUTHORIZED
-        // REPLACE_FILE review (D-19/T24); everything else is rejected.
+        // Điều kiện (kiểm tra lại lúc complete): FAILED với mã sửa được bằng
+        // scan không cần review; REVIEW_REQUIRED cần review REPLACE_FILE đã
+        // ACTION_AUTHORIZED (D-19/T24); còn lại bị từ chối.
         assertReplaceEligible(submission, false);
 
-        // Q-13: a CONFIRMED grading attempt blocks replacement forever.
+        // Q-13: một grading attempt đã CONFIRMED chặn replace vĩnh viễn.
         Map<String, Object> summary = gradingClient.attemptSummary(submissionId);
         if (summary != null && ((Number) summary.getOrDefault("confirmedCount", 0)).longValue() > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "ATTEMPTS_EXIST");
         }
 
         Instant now = Instant.now(clock);
-        // Free the pending slot from overdue rows the sweeper has not reached yet.
+        // Giải phóng slot pending từ các row quá hạn mà sweeper chưa tới.
         fileReplacementRepo.expireOverdue(submissionId, now);
         if (fileReplacementRepo.findPending(submissionId, now).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_IN_PROGRESS");
@@ -809,13 +807,13 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             fileReplacementRepo.insertPending(replacementId, submissionId, version, objectKey,
                 declared, request.reason().trim(), uploadExpiresAt, requestedBy);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            // Lost the pending-slot race (partial unique index).
+            // Thua race slot pending (partial unique index).
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_IN_PROGRESS");
         }
 
         ObjectStorageGateway.UploadTicket ticket = gateway.presignPost(objectKey, declared, uploadTtl);
 
-        // Audit carries reason/version/actor only — never object key or URL (§4.4).
+        // Audit chỉ chứa reason/version/actor — không bao giờ object key hay URL (§4.4).
         auditRepository.append(requestedBy.equals(NIL_ACTOR) ? null : requestedBy,
             "REPLACE_FILE_REQUESTED", submissionId,
             "{\"reason\":\"" + request.reason().trim().replace("\"", "'")
@@ -836,7 +834,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         return result;
     }
 
-    /** JWT {@code sub} as UUID for {@code requested_by}; nil UUID when absent. */
+    /** JWT {@code sub} dạng UUID cho {@code requested_by}; nil UUID khi vắng mặt. */
     private UUID actorUuidFromJwt(String authorization) {
         String sub = actorIdFromJwt(authorization);
         try {
@@ -847,9 +845,9 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
     }
 
     /**
-     * §4.4 step 2. Order matters: remote saga steps (discard-open-work, review
-     * resolve) run before any local mutation so a failure leaves a clean retry;
-     * the local commit is one transaction; publish happens last.
+     * §4.4 bước 2. Thứ tự quan trọng: các bước saga remote (discard-open-work,
+     * review resolve) chạy trước mọi mutation local để lỗi thì retry sạch;
+     * commit local là một transaction; publish chạy cuối cùng.
      */
     @Override
     @Transactional
@@ -860,7 +858,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             .filter(r -> r.submissionId().equals(submissionId))
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "REPLACEMENT_NOT_FOUND"));
 
-        // Idempotent replay: already committed.
+        // Idempotent replay: đã commit rồi.
         if ("COMPLETED".equals(replacement.status())) {
             return replacementResult(submissionId, replacement.version());
         }
@@ -871,7 +869,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_EXPIRED");
         }
 
-        // HEAD the uploaded object in the original bucket.
+        // HEAD object đã upload trong bucket original.
         Optional<StoredObject> stored = gateway.head(props.bucket(), replacement.objectKey());
         if (stored.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.UPLOAD_NOT_FOUND);
@@ -880,22 +878,22 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         long maxSize = Math.min(replacement.declaredSizeBytes() + props.sizeToleranceBytes(),
             props.maxPdfBytes());
         if (actualSize > maxSize) {
-            // Oversized replacement: drop the object, cancel the request, keep
-            // the submission's previous state untouched (§4.4).
+            // Replacement quá size: xóa object, hủy request, giữ nguyên
+            // trạng thái trước đó của submission (§4.4).
             try { gateway.delete(props.bucket(), replacement.objectKey()); }
             catch (RuntimeException ignored) { }
             fileReplacementRepo.markCancelled(replacementId);
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, SubmissionError.FILE_TOO_LARGE);
         }
 
-        // Re-check eligibility (state may have moved since replace-file).
+        // Kiểm tra lại điều kiện (trạng thái có thể đã đổi từ lúc replace-file).
         assertReplaceEligible(submission, true);
         Map<String, Object> summary = gradingClient.attemptSummary(submissionId);
         if (summary != null && ((Number) summary.getOrDefault("confirmedCount", 0)).longValue() > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "ATTEMPTS_EXIST");
         }
 
-        // (1) Saga remote steps — before any local write so failures retry cleanly.
+        // (1) Các bước saga remote — trước mọi ghi local để lỗi thì retry sạch.
         try {
             gradingClient.discardOpenWork(submissionId, replacementId);
         } catch (org.springframework.web.client.HttpStatusCodeException e) {
@@ -908,26 +906,26 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
             resultClient.resolveReplaceReview(submissionId);
         }
 
-        // (2) One transaction: new current ORIGINAL version + status + job marker.
+        // (2) Một transaction: version ORIGINAL current mới + status + job marker.
         examFileRepo.clearCurrent(submissionId);
         examFileRepo.insertOriginalVersion(UUID.randomUUID(), submissionId,
             replacement.version(), actualSize, replacement.objectKey());
         submissionRepo.updateFileSizeBytes(submissionId, actualSize);
         int moved = submissionRepo.completeReplacement(submissionId, replacement.version());
         if (moved == 0) {
-            // Status raced away (e.g. parallel complete) — nothing committed.
+            // Status bị race đi (vd. complete song song) — không có gì commit.
             throw new ResponseStatusException(HttpStatus.CONFLICT, SubmissionError.INVALID_STATE);
         }
         fileReplacementRepo.markCompleted(replacementId, now);
         eventRepo.append(submissionId, SubmissionStatus.UPLOADED, 0);
-        // actor = requested_by of the replacement (spec §4.4 audit fields);
-        // detail carries reason/version only — never object key or URL.
+        // actor = requested_by của replacement (field audit theo spec §4.4);
+        // detail chỉ chứa reason/version — không bao giờ object key hay URL.
         UUID auditActor = NIL_ACTOR.equals(replacement.requestedBy()) ? null : replacement.requestedBy();
         auditRepository.append(auditActor, "REPLACE_FILE_COMPLETED", submissionId,
             "{\"reason\":\"" + replacement.reason().replace("\"", "'")
                 + "\",\"version\":" + replacement.version() + "}");
 
-        // (3) Publish the VALIDATE job for the new file version.
+        // (3) Publish job VALIDATE cho file version mới.
         UUID jobId = UUID.randomUUID();
         processingJobRepo.insertQueued(jobId, submissionId, "VALIDATE",
             replacement.version(), submission.templateId());
@@ -960,7 +958,7 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         return result;
     }
 
-    /** Shared §4.4 eligibility: FAILED+scan code, or REVIEW_REQUIRED with an authorized (or already-resolved) REPLACE_FILE review. */
+    /** Điều kiện §4.4 dùng chung: FAILED+mã scan, hoặc REVIEW_REQUIRED với review REPLACE_FILE đã authorized (hoặc đã resolved). */
     private void assertReplaceEligible(Submission submission, boolean allowResolved) {
         if (submission.status() == SubmissionStatus.FAILED
                 && submission.failureCode() != null
@@ -979,10 +977,9 @@ public class SubmissionUploadServiceImpl implements SubmissionServiceMarker {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACE_NOT_ALLOWED");
     }
     /**
-     * Office-controlled recovery for a run which has exhausted automatic retries
-     * or needs an authorised template-size override. The original object is
-     * retained; a missing object is deliberately not retried because the office
-     * must upload a replacement instead.
+     * Khôi phục do văn phòng kiểm soát cho một lần chạy đã cạn retry tự động
+     * hoặc cần override kích thước template được phép. Object gốc được giữ
+     * lại; object thiếu cố ý không retry vì văn phòng phải upload bản thay thế.
      */
     @Override
     @Transactional

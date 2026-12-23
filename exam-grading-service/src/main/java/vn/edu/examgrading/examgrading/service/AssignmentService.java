@@ -485,6 +485,13 @@ public class AssignmentService {
                 return attempt;
             }
         }
+        // Assignment đã bị hủy không được mở attempt mới; attempt DRAFT/CONFIRMED
+        // cũ vẫn trả về ở vòng lặp phía trên để xem lại.
+        List<String> assignmentStatuses = jdbc.queryForList(
+            "select status from grading_assignment where assignment_id=?", String.class, assignmentId);
+        if (!assignmentStatuses.isEmpty() && "CANCELLED".equals(assignmentStatuses.get(0))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "ASSIGNMENT_CANCELLED");
+        }
         UUID attemptId = UUID.randomUUID();
         // attempt_no tăng dần trong assignment; is_regrade khi assignment gắn
         // review_id (SINGLE_REVIEW/REGRADE); rubric_id ghim rubric ACTIVE (D-07).
@@ -568,6 +575,11 @@ public class AssignmentService {
         if (variantId != null) result.put("variantId", variantId);
         if (submissionInfo != null && submissionInfo.get("examVariant") != null) {
             result.put("examVariant", submissionInfo.get("examVariant"));
+        }
+        // Trạng thái submission (không phải assignment) — FE cần để quyết định
+        // hiển thị "Báo cáo vấn đề" (BE chỉ nhận GRADER_FLAG khi GRADING).
+        if (submissionInfo != null && submissionInfo.get("status") != null) {
+            result.put("submissionStatus", submissionInfo.get("status"));
         }
         result.put("anonymizedFileAccessUrl", file.get("url")); result.put("fileAccessExpiresAt", file.get("expiresAt")); result.put("questions", questions);
         result.put("label", labelsFor(java.util.List.of((UUID) attempt.get("submissionId")))

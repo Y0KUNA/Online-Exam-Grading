@@ -37,6 +37,7 @@ export default function WorkspaceApp() {
   const [gradingToolbar, setGradingToolbar] = useState({
     disabled: false,
     completed: false,
+    canReport: false,
   });
   const gradingActionRef = useRef({});
   const councilActionRef = useRef({});
@@ -73,11 +74,14 @@ export default function WorkspaceApp() {
     refreshExam,
   } = workspace;
   const updateGradingToolbar = useCallback((next) => {
-    setGradingToolbar((current) =>
-      current.disabled === next.disabled && current.completed === next.completed
+    setGradingToolbar((current) => {
+      const merged = { ...current, ...next };
+      return current.disabled === merged.disabled &&
+        current.completed === merged.completed &&
+        current.canReport === merged.canReport
         ? current
-        : next,
-    );
+        : merged;
+    });
   }, []);
   // A final rendering guard: async responses for a previous exam must never
   // leak into the table of the currently selected exam.
@@ -162,7 +166,11 @@ export default function WorkspaceApp() {
             submissions={visibleSubmissions}
             back={() => setPage("home")}
             grade={(assignment) => {
-              setGradingToolbar({ disabled: false, completed: false });
+              setGradingToolbar({
+                disabled: false,
+                completed: false,
+                canReport: false,
+              });
               setGradingAssignment(assignment);
               setPage("grade");
             }}
@@ -175,7 +183,11 @@ export default function WorkspaceApp() {
               (submission) => submission.submissionId === gradingAssignment?.submissionId,
             )?.status ?? gradingAssignment?.status}
             back={() => {
-              setGradingToolbar({ disabled: false, completed: false });
+              setGradingToolbar({
+                disabled: false,
+                completed: false,
+                canReport: false,
+              });
               setPage("papers");
             }}
             onCompleted={refreshExam}

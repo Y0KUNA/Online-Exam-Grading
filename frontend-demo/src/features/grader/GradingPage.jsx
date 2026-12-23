@@ -69,6 +69,7 @@ export default function Grading({
         onToolbarChange?.({
           disabled: nextStatus === "CONFIRMED",
           completed: nextStatus === "CONFIRMED",
+          canReport: context.submissionStatus === "GRADING",
         });
       } catch (cause) {
         if (cause.name !== "AbortError")
